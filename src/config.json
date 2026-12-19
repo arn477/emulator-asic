@@ -17,7 +17,9 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 16.6,
+  "CLOCK_PERIOD": 20,
+
+  "//": "Signoff at 20 ns (50 MHz) in the slow corner (1.08 V, 125 C). At 16.6 ns the slow corner misses by 2.56 ns while typ has +4.66 ns, so the demo board is expected to run at 60 MHz at typical conditions. Restoring 16.6 ns is tracked on branch timing-60mhz.",
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
