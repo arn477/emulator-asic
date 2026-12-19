@@ -1,0 +1,58 @@
+# Tiny Tapeout project information
+project:
+  title:        "Metronome: deadline-driven protocol emulator"
+  author:       ""
+  discord:      ""
+  description:  "Four 16-bit protocol-engine lanes with tick timers, CRC, FIFOs, a pin crossbar and an SPI host port"
+  language:     "SystemVerilog"
+  clock_hz:     60000000
+
+  # A single tile is about 202x155 uM.
+  tiles: "8x4"
+
+  top_module:  "tt_um_metronome"
+
+  # Source files must be in ./src. Keep PROJECT_SOURCES in test/Makefile in step.
+  source_files:
+    - "isa.sv"
+    - "sync_fifo.sv"
+    - "lane_mem.sv"
+    - "lane.sv"
+    - "host_spi.sv"
+    - "metronome_core.sv"
+    - "tt_um_metronome.sv"
+    - "sram_bb.v"
+
+pinout:
+  # Inputs
+  ui[0]: "SPI SCK"
+  ui[1]: "SPI MOSI"
+  ui[2]: "SPI CS_n"
+  ui[3]: "protocol input (source 8)"
+  ui[4]: "protocol input (source 9)"
+  ui[5]: "protocol input (source 10)"
+  ui[6]: "protocol input (source 11)"
+  ui[7]: "protocol input (source 12)"
+
+  # Outputs
+  uo[0]: "SPI MISO"
+  uo[1]: "IRQ (active high)"
+  uo[2]: "protocol output"
+  uo[3]: "protocol output"
+  uo[4]: "protocol output"
+  uo[5]: "protocol output"
+  uo[6]: "protocol output"
+  uo[7]: "protocol output"
+
+  # Bidirectional pins
+  uio[0]: "protocol bidirectional 0"
+  uio[1]: "protocol bidirectional 1"
+  uio[2]: "protocol bidirectional 2"
+  uio[3]: "protocol bidirectional 3"
+  uio[4]: "protocol bidirectional 4"
+  uio[5]: "protocol bidirectional 5"
+  uio[6]: "protocol bidirectional 6"
+  uio[7]: "protocol bidirectional 7"
+
+# Do not change!
+yaml_version: 6

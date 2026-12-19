@@ -1,0 +1,49 @@
+[tasks]
+grid
+late
+latek
+single
+out
+fifo
+timer
+cover
+
+[options]
+grid:   mode prove
+late:   mode prove
+latek:  mode bmc
+single: mode prove
+out:    mode prove
+fifo:   mode prove
+timer:  mode prove
+cover:  mode cover
+grid:   depth 8
+late:   depth 12
+latek:  depth 24
+single: depth 8
+out:    depth 8
+fifo:   depth 8
+timer:  depth 8
+cover:  depth 40
+multiclock off
+
+[engines]
+~cover: smtbmc bitwuzla
+cover: smtbmc bitwuzla
+
+[script]
+plugin -i slang
+grid:   read_slang -DT_GRID   --top lane_props isa.sv lane.sv lane_props.sv
+late:   read_slang -DT_LATE -DLATE_NOCLR   --top lane_props isa.sv lane.sv lane_props.sv
+latek:  read_slang -DT_LATEK -DLATE_NOCLR  --top lane_props isa.sv lane.sv lane_props.sv
+single: read_slang -DT_SINGLE --top lane_props isa.sv lane.sv lane_props.sv
+out:    read_slang -DT_OUT    --top lane_props isa.sv lane.sv lane_props.sv
+fifo:   read_slang -DT_FIFO   --top lane_props isa.sv lane.sv lane_props.sv
+timer:  read_slang -DT_TIMER  --top lane_props isa.sv lane.sv lane_props.sv
+cover:  read_slang -DT_COVER  --top lane_props isa.sv lane.sv lane_props.sv
+prep -top lane_props
+
+[files]
+../src/isa.sv
+../src/lane.sv
+lane_props.sv

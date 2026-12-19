@@ -1,0 +1,191 @@
+"""SPI firmware tests: fw/spi_ctrl.asm, fw/spi_target.asm, fw/qspi_read.asm against the independent SPI models."""
+
+import random
+
+import cocotb
+
+from harness import Chip
+from models.spi import SpiController, SpiFlash, SpiTarget
+
+# Pin plan. Chip as controller with a generic device: SCK, CS_n, MOSI outputs on uo pins, MISO on ui3.
+SCK, CSN, MOSI, MISO = "uo2", "uo3", "uo4", "ui3"
+# Chip as controller with a flash: IO0..IO3 on uio0..3
+IO = ["uio0", "uio1", "uio2", "uio3"]
+# Chip as target: SCK, MOSI, CS_n inputs on ui3..5, MISO output on uo2.
+T_SCK, T_MOSI, T_CSN, T_MISO = "ui3", "ui4", "ui5", "uo2"
+
+
+async def new_chip(dut):
+    c = Chip(dut)
+    await c.start()
+    return c
+
+
+async def fresh_lane(c):
+    await c.stop(0)
+    await c.reset_lanes(0)
+
+
+def rand_bytes(seed, n):
+    rng = random.Random(seed)
+    return [rng.randrange(256) for _ in range(n)]
+
+
+async def recv_frame(c, n):
+    """Reads n bytes, in bulk, tags only for the last one (that is where the frame protocol puts it)."""
+    first = await c.recv(0, n - 1) if n > 1 else []
+    last = await c.recv_tagged(0, 1)
+    return [(0, b) for b in first] + last
+
+
+async def ctrl_frame(c, data):
+    """Sends one frame through spi_ctrl (CS_n framed by the tag on the last byte), in chunks of 8 so the
+    8-entry FIFOs never block each other. Returns [(tag, byte)] received."""
+    got = []
+    for i in range(0, len(data), 8):
+        chunk = data[i:i + 8]
+        await c.send(0, chunk, tag_last=(i + 8 >= len(data)))
+        got += await recv_frame(c, len(chunk))
+    return got
+
+
+async def ctrl_generic(c, mode, hz, n, seed, frames=1):
+    """spi_ctrl against SpiTarget: both directions and the CS_n framing."""
+    await fresh_lane(c)
+    await c.load_asm(0, "spi_ctrl.asm", MODE=mode, SCK_HZ=hz)
+    await c.route_out(SCK, 0, "ck")
+    await c.route_out(CSN, 0, "d1")
+    await c.route_out(MOSI, 0, "d0")
+    await c.route_in(0, i0=MISO)
+    reply = rand_bytes(seed + 100, n)
+    await c.run(0)
+    await c.cycles(100)
+    tgt = SpiTarget(c, SCK, MOSI, MISO, CSN, mode=mode, tx_data=reply)
+    for frame in range(frames):
+        data = rand_bytes(seed + frame, n)
+        got = await ctrl_frame(c, data)
+        await tgt.wait_transactions(frame + 1)
+        assert tgt.transactions[frame] == data, f"mode {mode} {hz} Hz: target saw {tgt.transactions[frame]} want {data}"
+        assert [b for _, b in got] == reply, f"mode {mode} {hz} Hz: chip read {[b for _, b in got]} want {reply}"
+        assert [t for t, _ in got] == [0] * (n - 1) + [1], f"tags {got}"
+    tgt._task.cancel()
+    await c.check_no_late()
+    return tgt
+
+
+@cocotb.test()
+async def test_ctrl_modes(dut):
+    """All four SPI modes at 1 MHz; 12-byte frames (two chunks, CS_n stays low across them)."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    for mode in range(4):
+        await ctrl_generic(c, mode, 1_000_000, 12, 10 + mode, frames=2 if mode == 0 else 1)
+
+
+@cocotb.test()
+async def test_ctrl_rates(dut):
+    """SCK rates in every mode. 7.5 MHz (half period 4 cycles) is the fastest that works in all modes."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    await ctrl_generic(c, 0, 100_000, 3, 29)
+    for hz in (2_500_000, 5_000_000, 7_500_000):
+        for mode in range(4):
+            tgt = await ctrl_generic(c, mode, hz, 4, 30 + mode)
+            dut._log.info(f"mode {mode} {hz/1e6:.2f} MHz ok: min SCK period {tgt.min_period_ns:.1f} ns, "
+                          f"high {tgt.min_high_ns:.1f} low {tgt.min_low_ns:.1f}")
+
+
+# ------------------------------------------------------------------ chip as controller of a flash
+
+FLASH = bytes(rand_bytes(77, 256))
+
+
+async def flash_start(c, fw, mode=0, hz=2_000_000, quad=False, **defines):
+    await fresh_lane(c)
+    await c.load_asm(0, fw, **defines)
+    await c.route_out(SCK, 0, "ck")
+    await c.route_out(CSN, 0, "d1")
+    await c.route_out(IO[0], 0, "d0")
+    if quad:
+        await c.route_in(0, i0=IO[0], i1=IO[1], i2=IO[2], i3=IO[3])
+    else:
+        await c.route_in(0, i0=IO[1])
+    await c.run(0)
+    await c.cycles(100)
+    return SpiFlash(c, SCK, CSN, IO[0], IO[1], IO[2], IO[3], mem=FLASH, mode=mode)
+
+
+@cocotb.test()
+async def test_flash_jedec_read(dut):
+    """JEDEC id (0x9F) and plain read (0x03) through spi_ctrl, mode 0 and mode 3."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    for mode, hz in ((0, 4_000_000), (3, 3_000_000)):
+        fl = await flash_start(c, "spi_ctrl.asm", mode=mode, MODE=mode, SCK_HZ=hz)
+        got = await ctrl_frame(c, [0x9F, 0, 0, 0])
+        assert [b for _, b in got][1:] == [0xEF, 0x40, 0x16], f"JEDEC {got}"
+        addr = 0x2A
+        got = await ctrl_frame(c, [0x03, 0, 0, addr] + [0] * 12)
+        assert [b for _, b in got][4:] == list(FLASH[addr:addr + 12]), f"read {got}"
+        assert [t for t, _ in got] == [0] * 15 + [1]
+        assert (0x03, addr) in fl.core.log
+        fl._task.cancel()
+        await c.check_no_late()
+
+
+# ------------------------------------------------------------------ quad read
+
+async def qspi_read(c, hz, addr, count):
+    fl = await flash_start(c, "qspi_read.asm", quad=True, SCK_HZ=hz)
+    await c.send(0, [addr >> 16 & 255, addr >> 8 & 255, addr & 255, count & 255])
+    n = count or 256
+    got = await recv_frame(c, n)
+    want = [FLASH[(addr + i) % len(FLASH)] for i in range(n)]
+    assert [b for _, b in got] == want, f"qspi {hz} Hz addr {addr:#x}: {[b for _, b in got][:16]} want {want[:16]}"
+    assert [t for t, _ in got] == [0] * (n - 1) + [1]
+    assert (0x6B, addr % len(FLASH)) in fl.core.log
+    fl._task.cancel()
+    await c.check_no_late()
+    return fl
+
+
+@cocotb.test()
+async def test_qspi_read(dut):
+    c = await new_chip(dut)
+    c.spi_div = 8
+    await qspi_read(c, 4_000_000, 0x10, 20)
+    await qspi_read(c, 15_000_000, 0xF0, 16)     # half period 2 cycles; wraps around the 256 byte flash
+    await qspi_read(c, 1_000_000, 0x00, 0)       # COUNT 0 = 256 bytes
+
+
+# ------------------------------------------------------------------ chip as target
+
+async def target_case(c, hz, n, seed, queued=None, cs_setup_ns=None):
+    await fresh_lane(c)
+    await c.load_asm(0, "spi_target.asm")
+    await c.route_out(T_MISO, 0, "d0")
+    await c.route_in(0, i0=T_SCK, i1=T_MOSI, i2=T_CSN)
+    ctl = SpiController(c, T_SCK, T_MOSI, T_MISO, T_CSN, mode=0, hz=hz, cs_setup_ns=cs_setup_ns)
+    await c.run(0)
+    await c.cycles(100)
+    reply = rand_bytes(seed + 100, n if queued is None else queued)
+    data = rand_bytes(seed, n)
+    if reply:
+        await c.send(0, reply)
+    rx = await ctl.xfer(data)
+    got = await recv_frame(c, n)
+    want_rx = (reply + [0xFF] * n)[:n]
+    assert rx == want_rx, f"target {hz} Hz: master read {rx} want {want_rx}"
+    assert [b for _, b in got] == data, f"target {hz} Hz: chip got {[b for _, b in got]} want {data}"
+    assert [t for t, _ in got] == [0] * (n - 1) + [1], f"tags {got}"
+    await c.check_no_late()
+
+
+@cocotb.test()
+async def test_target(dut):
+    c = await new_chip(dut)
+    c.spi_div = 8
+    for hz in (100_000, 1_000_000, 2_000_000, 5_000_000):
+        await target_case(c, hz, 6, 50, cs_setup_ns=200)
+    await target_case(c, 1_000_000, 6, 51, queued=3)       # 0xFF filler when the TX FIFO runs dry
+    await target_case(c, 1_000_000, 6, 52, queued=0)

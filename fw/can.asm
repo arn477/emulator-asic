@@ -1,0 +1,537 @@
+; can.asm - CAN 2.0A node (2.0B frames are received; transmit is 11-bit only), one lane.
+;
+; Pins (lane slots):  in0 = CAN RX (bus level from the transceiver), d0 = CAN TX (1 = recessive, 0 = dominant).
+;   Route d0 to a push-pull output pin and in0 to the transceiver's RX pin.  The TX pin loops back through the
+;   transceiver, so in0 also sees the node's own bits (used for read-back / arbitration).
+; Defines: BAUD (bit rate, 125000..1000000, default 500000), CLK (60000000).
+; Receive: hard sync on SOF, then mode.TRACK re-centres the tick on every bus edge (sample ~50 % after an edge);
+;   destuffing with mode.SAME + RUNN=5 + `drop`; CRC-15 with the reflected CRC unit (poly 0x4599 -> 0x4CD1);
+;   ACK slot driven for good frames; form / CRC / stuff errors reported (no error flag is driven: listen-only
+;   on errors, then 11 recessive bits are awaited).
+; Transmit: bus-idle detect, joins an SOF already on the bus (hard sync), bit-wise arbitration (every bit is read
+;   back at ~3/8 of the bit; a recessive bit read back dominant while in the arbitration field = lost: the lane
+;   keeps receiving the same frame and retries afterwards), ACK check. No retry after ack/bit errors.
+; FIFO protocol:
+;   TX FIFO (host -> lane), one frame: id_hi = ID[10:3], b1 = ID[2:0]<<5 | RTR<<4 | DLC, then min(DLC,8) data bytes
+;     (none if RTR). Push the whole frame in one burst (the lane pops it at once, header + data).
+;   RX FIFO (lane -> host), records, tag = 1 on the last byte of each record:
+;     0x00 id_hi b1 data...        standard frame received (b1 as above)
+;     0x01 ida_hi ida_lo idb idc_hi idc_lo {RTR<<4|DLC} data...  extended frame received, ID = ida<<18|idb<<16|idc
+;     0x10  own frame sent and ACKed        0x11  own frame sent, no ACK
+;     0x20  arbitration lost (the winner's frame follows as a normal record)
+;     0x30  CRC error   0x31 form error   0x32 stuff error   0x33 bit error while transmitting
+.equ BAUD 500000
+.equ CLK 60000000
+.equ P (CLK/BAUD)
+.equ S (P*3/8)
+.equ D1 ((S-2)/2)
+.equ D2 ((S-2)-D1)
+.equ HALFP (P/2)
+.equ MODE_TX 0xB1           ; MSB | SAME | RUNN=5
+.equ MODE_RX 0xB9           ; + TRACK
+.equ V_TXP 1
+.equ V_ID 2
+.equ V_RTR 3
+.equ V_DLC 4
+.equ V_IDX 5
+.equ V_IDB 6
+.equ V_IDC 7
+.equ V_NB 8
+.equ V_LOST 9
+.equ V_TXRDY 10
+.equ V_CNT 11
+.equ TXB 0x1F0
+.equ RXB 0x1E0
+.equ RXD (RXB+7)
+        jmp start
+.org 16
+start:
+        li r0, P
+        mts period, r0
+        ldi r0, 0
+        mts frac, r0
+        ldi r0, MODE_RX
+        mts mode, r0
+        li r0, 0x4CD1
+        mts polyl, r0
+        mts polyh, r7
+        setp d0=1
+        sete d0=1
+        st r7, [r7+V_TXRDY]
+        st r7, [r7+V_LOST]
+        call hunt
+idle:
+        mov r4, r7
+        ldi r0, MODE_RX
+        mts mode, r0
+        ld r0, [r7+V_TXRDY]
+        cmpi r0, 0
+        br !z, i_tx2
+i_l:
+        br !p0, rx_start
+        br txne, i_fetch
+        jmp i_l
+i_fetch:
+        call txfetch
+        br !p0, rx_start
+i_tx2:
+        ldi r0, MODE_TX
+        mts mode, r0
+        ctl clr
+        mts crcl, r7
+        mts crch, r7
+        ldi r4, 3
+        li r0, TXB+1
+        st r0, [r7+V_TXP]
+        mts osr, r7
+        sync 1/1
+        wait.t !p0
+        br !z, join
+        out d0, run              ; SOF right after the tick (bit time P-1: the grid is re-based on the tick)
+        jmp frame
+join:
+        sync 1/1
+        ctl clr
+        mts crcl, r7
+        mts crch, r7
+        in i0, run, crc
+        ldi r4, 3
+        li r0, TXB+1
+        st r0, [r7+V_TXP]
+        jmp frame
+rx_start:
+        ctl clr
+        mts crcl, r7
+        mts crch, r7
+        mov r4, r7
+        sync 1/2
+.period (P*7/8)
+        @in i0, run, crc
+        br bit, idle             ; glitch, not a SOF
+        jmp frame
+; ---- wait for 11 recessive bits ----
+hunt:
+        setp d0=1
+        ldi r2, 11
+        sync 1/1
+h_l:
+        wait.t !p0
+        br !z, hunt
+        djnz r2, h_l
+        ret
+; ---- one bus bit; returns with `bit` = bus level ----
+getbit:
+        tst r4, r4
+        br !z, g_tx
+        br stf, g_rxs
+g_rxb:
+.period (P*7/8)
+        @in i0, crc, run
+        ret
+g_rxs:
+        br bit, g_s1
+        @drop i0, run
+        br !bit, j1_stuff
+        jmp g_rxb
+g_s1:
+        @drop i0, run
+        br bit, j1_stuff
+        jmp g_rxb
+g_tx:
+        br stf, g_txs
+g_txn:
+        mfs r0, cnt              ; run before this bit (needed to repair run after an arbitration loss)
+        st r0, [r7+V_CNT]
+.period P
+        @out d0, run             ; run step on the intended bit (an `in` run step would see bit == b)
+        br bit, g_t1
+        dly D1
+        dly D2
+        in i0, crc
+        br bit, j1_bit
+        ret
+g_t1:
+        dly D1
+        dly D2
+        in i0, crc
+        br !bit, mis1
+        ret
+g_txs:
+.period P
+        @stuff d0, run
+        br bit, g_ts1
+        dly D1
+        dly D2
+        in i0
+        br bit, j1_bit
+        jmp g_txn
+g_ts1:
+        dly D1
+        dly D2
+        in i0
+        br !bit, j1_bit
+        jmp g_txn
+mis1:
+        cmpi r4, 3
+        br !z, j1_bit
+        mfs r0, cnt
+        swap r0, r0
+        ldi r3, 7
+        and r0, r3               ; run after the (intended 1) step
+        cmpi r0, 1
+        ldi r0, 1                ; previous bit was 1: the dominant bus bit starts a new run
+        br !z, m_set
+        ld r0, [r7+V_CNT]
+        swap r0, r0
+        and r0, r3
+        addi r0, 1               ; previous bit was 0: the run continues
+m_set:  swap r0, r0
+        mts cnt, r0
+        mov r4, r7
+        ldi r0, MODE_RX
+        mts mode, r0
+        sync 1/1
+        ldi r0, 1
+        st r0, [r7+V_LOST]
+        ret
+j1_stuff: jmp err_stuff
+j1_bit: jmp err_bit
+; load the next TX chunk into the OSR (TX only)
+txld:
+        tst r4, r4
+        br z, txld_r
+        ld r0, [r7+V_TXP]
+        ld r6, [r0+0]
+        mts osr, r6
+        addi r0, 1
+        st r0, [r7+V_TXP]
+txld_r:
+        ret
+; ---- frame body (SOF done) ----
+frame:
+        li r5, RXD
+        call txld
+        ldi r2, 8
+        ldi r1, 0
+f_id1:  call getbit
+        shlb r1, r1
+        djnz r2, f_id1
+        call txld
+        ldi r2, 3
+f_id2:  call getbit
+        shlb r1, r1
+        djnz r2, f_id2
+        st r1, [r7+V_ID]
+        call txld
+        call getbit              ; RTR / SRR
+        ldi r6, 0
+        shlb r6, r6
+        st r6, [r7+V_RTR]
+        shr r4, r4               ; end of the arbitration field
+        call getbit              ; IDE
+        br bit, f_ext
+        st r7, [r7+V_IDX]
+        call getbit              ; r0
+        jmp f_dlc
+f_ext:
+        ldi r0, 1
+        st r0, [r7+V_IDX]
+        ldi r3, 0
+        ldi r2, 2
+f_e1:   call getbit
+        shlb r3, r3
+        djnz r2, f_e1
+        ldi r1, 0
+        ldi r2, 16
+f_e2:   call getbit
+        shlb r1, r1
+        djnz r2, f_e2
+        st r3, [r7+V_IDB]
+        st r1, [r7+V_IDC]
+        call getbit              ; RTR
+        ldi r6, 0
+        shlb r6, r6
+        st r6, [r7+V_RTR]
+        call getbit              ; r1
+        call getbit              ; r0
+f_dlc:
+        ldi r2, 4
+        ldi r3, 0
+f_d:    call getbit
+        shlb r3, r3
+        djnz r2, f_d
+        mov r2, r7
+        cmpi r6, 0
+        br !z, f_nd
+        mov r2, r3
+        cmpi r2, 9
+        br !c, f_nd
+        ldi r2, 8
+f_nd:   cmpi r2, 0
+        br z, f_crc
+f_dl:   call txld
+        ldi r6, 8
+        ldi r1, 0
+f_db:   call getbit
+        shlb r1, r1
+        djnz r6, f_db
+        st r1, [r5+0]
+        addi r5, 1
+        djnz r2, f_dl
+f_crc:
+        st r3, [r7+V_DLC]
+        st r5, [r7+V_NB]         ; end of the data bytes
+        tst r4, r4
+        br z, f_c0
+        mfs r0, crcl
+        mov r1, r0
+        rev r1, r1
+        swap r0, r0
+        rev r0, r0
+        mov r3, r0
+        mts osr, r1
+f_c0:   ldi r2, 8
+f_c1:   call getbit
+        djnz r2, f_c1
+        tst r4, r4
+        br z, f_c2
+        mts osr, r3
+f_c2:   ldi r2, 7
+f_c3:   call getbit
+        djnz r2, f_c3
+        ; stuff bit after the last CRC bit
+        tst r4, r4
+        br !z, f_st_tx
+        br !stf, f_chk
+        br bit, f_sr1
+        @drop i0, run
+        br !bit, f_es
+        jmp f_chk
+f_sr1:  @drop i0, run
+        br bit, f_es
+        jmp f_chk
+f_es:   jmp err_stuff
+f_st_tx:
+        br !stf, f_txend
+.period P
+        @stuff d0
+        br bit, f_ts1
+        dly D1
+        dly D2
+        in i0
+        br bit, j2_bit
+        jmp f_txend
+f_ts1:  dly D1
+        dly D2
+        in i0
+        br !bit, j2_bit
+f_txend:
+.period P
+        @setp d0=1               ; TX: release the bus on the bit boundary (CRC delimiter)
+        sync 1/2                 ; and sample the trailer at mid-bit
+f_chk:
+        mfs r0, crcl
+        cmpi r0, 0
+        ldi r2, 1
+        br z, t_del
+        ldi r2, 0
+        tst r4, r4
+        br z, j2_crc
+t_del:
+.period P
+        @in i0                   ; CRC delimiter
+        br !bit, j2_form
+        tst r4, r4
+        br !z, t_txa
+        cmpi r2, 1
+        br !z, j2_crc
+        dly (HALFP-8)
+        setp d0=0                ; ACK slot dominant
+        @in i0
+        dly (HALFP-4)
+        setp d0=1
+        @in i0                   ; ACK delimiter
+        br !bit, j2_form
+        jmp t_eof
+t_txa:
+        @in i0                   ; ACK slot
+        ldi r2, 1
+        br !bit, t_got
+        ldi r2, 0
+t_got:  @in i0                   ; ACK delimiter
+        br !bit, j2_form
+t_eof:
+        ldi r3, 7
+t_e:    @in i0
+        br !bit, j2_form
+        djnz r3, t_e
+        tst r4, r4
+        br z, t_f0
+        st r7, [r7+V_TXRDY]      ; own frame finished (acked or not)
+t_f0:   dly.t 1
+        ld r0, [r7+V_TXRDY]      ; prefetch the next TX frame during the intermission so that
+        cmpi r0, 0               ; the lane can join an SOF at the end of IFS3
+        br !z, t_nf
+        br !txne, t_nf
+        call txfetch
+t_nf:   dly.t 1
+        dly (HALFP-4)
+        call report
+        jmp idle
+j2_form: jmp err_form
+j2_crc: jmp err_crc
+j2_stuff: jmp err_stuff
+j2_bit: jmp err_bit
+; ---- reports ----
+report:
+        ld r0, [r7+V_LOST]
+        cmpi r0, 0
+        br z, rp1
+        li r0, 0x120
+        psh r0
+        st r7, [r7+V_LOST]
+rp1:    tst r4, r4
+        br z, rp_rx
+        st r7, [r7+V_TXRDY]
+        li r0, 0x110
+        cmpi r2, 1
+        br z, rp_t
+        li r0, 0x111
+rp_t:   psh r0
+        ret
+rp_rx:
+        ld r1, [r7+V_IDX]
+        ld r0, [r7+V_RTR]
+        shl r0, r0
+        shl r0, r0
+        shl r0, r0
+        shl r0, r0               ; rtr << 4
+        ld r6, [r7+V_DLC]
+        ld r2, [r7+V_NB]
+        li r4, RXD
+        sub r2, r4               ; number of data bytes
+        ld r3, [r7+V_ID]
+        cmpi r1, 0
+        br !z, rp_ext
+        ; standard record at RXB+3
+        li r5, RXB+4
+        st r7, [r5+0]            ; status 0
+        mov r4, r3
+        shr r4, r4
+        shr r4, r4
+        shr r4, r4
+        st r4, [r5+1]
+        ldi r4, 7
+        and r3, r4
+        shl r3, r3
+        shl r3, r3
+        shl r3, r3
+        shl r3, r3
+        shl r3, r3
+        or r3, r0
+        or r3, r6
+        st r3, [r5+2]
+        jmp rp_push
+rp_ext:
+        li r5, RXB
+        st r1, [r5+0]
+        ldi r1, 255
+        mov r4, r3
+        swap r4, r4
+        and r4, r1
+        st r4, [r5+1]            ; IDA[10:8]
+        and r3, r1
+        st r3, [r5+2]            ; IDA[7:0]
+        ld r4, [r7+V_IDB]
+        st r4, [r5+3]            ; ID[17:16]
+        ld r4, [r7+V_IDC]
+        mov r3, r4
+        swap r3, r3
+        and r3, r1
+        st r3, [r5+4]            ; ID[15:8]
+        and r4, r1
+        st r4, [r5+5]            ; ID[7:0]
+        or r0, r6
+        st r0, [r5+6]            ; RTR<<4 | DLC
+rp_push:
+        ; r5 = record start, end = RXD + NB
+        li r4, RXD
+        add r4, r2
+        mov r1, r5
+rp_l:   ld r0, [r1+0]
+        mov r3, r1
+        addi r3, 1
+        cmp r3, r4
+        br !z, rp_p
+        li r6, 0x100
+        or r0, r6
+rp_p:   psh r0
+        addi r1, 1
+        cmp r1, r4
+        br !z, rp_l
+        ret
+; ---- TX descriptor fetch ----
+txfetch:
+        pop r1
+        pop r2
+        li r5, TXB
+        st r7, [r5+0]
+        st r1, [r5+1]
+        ldi r0, 0xE0
+        mov r3, r2
+        and r3, r0
+        st r3, [r5+2]
+        ldi r0, 15
+        mov r6, r2
+        and r6, r0               ; dlc
+        mov r3, r6
+        shl r3, r3
+        ldi r0, 0x10
+        mov r1, r2
+        and r1, r0
+        shl r1, r1
+        shl r1, r1
+        shl r1, r1
+        or r3, r1
+        st r3, [r5+3]
+        cmpi r1, 0
+        br !z, tf_done
+        mov r2, r6
+        cmpi r2, 9
+        br !c, tf_n
+        ldi r2, 8
+tf_n:   addi r5, 4
+tf_l:   cmpi r2, 0
+        br z, tf_done
+        pop r0
+        st r0, [r5+0]
+        addi r5, 1
+        addi r2, -1
+        jmp tf_l
+tf_done:
+        ldi r0, 1
+        st r0, [r7+V_TXRDY]
+        ret
+; ---- error exits ----
+err_crc:
+        li r0, 0x130
+        jmp err_rep
+err_form:
+        li r0, 0x131
+        jmp err_rep
+err_stuff:
+        li r0, 0x132
+        jmp err_rep
+err_bit:
+        li r0, 0x133
+err_rep:
+        psh r0
+        tst r4, r4
+        br z, err_n
+        st r7, [r7+V_TXRDY]      ; no retry after an error
+err_n:  mov r4, r7
+        ldi r1, MODE_RX
+        mts mode, r1
+        st r7, [r7+V_LOST]
+        call hunt
+        jmp idle

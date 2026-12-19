@@ -1,0 +1,12 @@
+tools/
+build/
+__pycache__/
+*.vcd
+*.fst
+sim_build/
+results.xml
+xsim.dir/
+*.jou
+*.log
+*.pb
+*.wdb

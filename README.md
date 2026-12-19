@@ -1,0 +1,243 @@
+# Metronome: a protocol emulator with deadlines in the instruction set
+
+Metronome (`tt_um_metronome`) is a reprogrammable protocol engine for the Tiny Tapeout IHP SG13CMOS5L shuttle
+(8x4 tiles, 60 MHz clock, `info.yaml`). It has four identical 16-bit lanes. Each lane is a small CPU with its own
+512 x 16 memory, bit shifters, a CRC unit, a run-length counter, a fractional tick timer and two 8-entry FIFOs.
+A crossbar connects any lane to any of the 19 protocol pins (5 inputs, 6 outputs, 8 bidirectional). A host loads
+programs and moves data over SPI. What a pin does is decided by the firmware in the lane, not by the hardware.
+
+Status: RTL, assembler, golden model, firmware, simulation tests and formal proofs exist, and selected tests pass on the
+synthesized gates. Place and route and silicon have **not** been done (see [Limits](#limits) and [docs/VERIFICATION.md](docs/VERIFICATION.md)).
+
+## What is different from a PIO-style state machine
+
+The RP2040 PIO is the obvious comparison: small programmable engines that shift bits on pins. Metronome keeps that
+idea and changes these things.
+
+| Feature | How it works here |
+|---|---|
+| Deadlines in the ISA | Any instruction can carry an `@` prefix (the `S` bit). An `@` instruction issues only on a tick of the lane's timer. If the program arrives after the tick, the instruction still issues, one tick late, and the sticky `LATE` flag is set. The host reads `LATE` from `FAULT` (0x04). |
+| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. A firmware that assembles without a violation, runs with `LATE == 0`, and has no FIFO stalls, is on its grid. |
+| Every instruction is one cycle | Instructions execute straight from the SRAM output, and the next fetch happens in the issue cycle, so taken branches cost nothing. Exceptions: `LD`/`ST` take two cycles, `DLY n` takes `max(n,1)` cycles, and instructions that wait (`WAIT`, `PULL`, `POP`, `PUSH`, `PSH`, `OUT`/`IN` on an empty/full shifter or FIFO) stall until their condition holds. The first instruction after a lane starts is preceded by one `FETCH` cycle. |
+| Fractional timer | Tick period is a 16-bit cycle count plus an 8-bit fraction (1/256 cycle). A UART at 115200 baud from a 60 MHz clock is `PERIOD=520, FRAC=213` and the long-term bit time is exact. |
+| Clock recovery | With `MODE.TRACK` the timer is re-centred (half a period) on every edge of `in0`. This is a one-bit clock recovery loop in hardware. Used by the UART, USB, CAN and Ethernet receivers. |
+| Framing in hardware | NRZI and NRZ-M coding on both `OUT` and `IN`, a bit-stuffing instruction (`stuff`, sends the inverse of the last bit) and a drop-bit form of `IN` for destuffing, a run-length counter that counts ones or equal bits, and a CRC unit (up to 32 bits, programmable reflected polynomial) that steps on every `OUT`/`IN` with the `crc` option. |
+| Pin-level options | `OUT`/`IN` take a `side` option that drives a clock slot (`CK`) in the same cycle. `pair` drives a differential pair. Output slots are push-pull or open drain, per pin. |
+| Lane-to-lane links | The `SRC` register feeds a lane's TX FIFO from another lane's output instead of the host. A fast lane can decode bits and a second lane can buffer the frame (10BASE-T receive uses this). |
+| Events | A lane can raise events on any lane (`CTL evt0..evt3`) and wait on them. The host can too. |
+
+## Block diagram
+
+```mermaid
+flowchart LR
+  host[Host MCU] -- "SPI: ui_in[2:0], uo_out[1:0]" --> spi[host_spi]
+  spi --> regs[Host registers\nRUN, SRC, INSEL, pin config,\nFAULT, IRQ, EVT, memory port, FIFO access]
+  regs <--> L0
+  regs <--> L1
+  regs <--> L2
+  regs <--> L3
+  subgraph lanes [4 lanes]
+    direction TB
+    L0[Lane 0\nCPU, timer, shifters, CRC\nTX/RX FIFO 8x9\n512x16 memory]
+    L1[Lane 1]
+    L2[Lane 2]
+    L3[Lane 3]
+  end
+  L0 <-. "SRC links, events" .-> L1
+  L1 <-. " " .-> L2
+  L2 <-. " " .-> L3
+  pins_in["Inputs: ui_in[7:3], uio[7:0]\n2-flop synchroniser, INSEL picks 4 per lane"] --> lanes
+  lanes --> xbar["Output crossbar\nUOCFG / UIOCFG: source slot, invert, open drain, enable\nregistered"]
+  xbar --> pins_out["Outputs: uo_out[7:2], uio[7:0]"]
+```
+
+Each lane memory is two `RM_IHPSG13_1P_256x16_c2_bm_bist` SRAM macros (eight in total, floorplan in
+[docs/FLOORPLAN.md](docs/FLOORPLAN.md)).
+
+## Quick start
+
+All commands run from the repository root in Git Bash.
+
+**What a fresh clone needs.** `tools/` is not tracked (`.gitignore`). A fresh clone has to provide:
+
+- Python 3.11 or newer, and `pip install -r test/requirements.txt` (cocotb, pytest). The assembler and golden model
+  use only the standard library.
+- Icarus Verilog (`iverilog`) on `PATH`, for the cocotb tests and the lockstep check.
+- For `scripts/formal.sh`, `formal/teeth.py`, `scripts/synth.sh`: the OSS CAD Suite (yosys with the slang plugin,
+  SymbiYosys, bitwuzla). `scripts/env.sh` expects it in `tools/suite/oss-cad-suite`.
+- For `scripts/synth.sh` and gate-level runs: the IHP SG13CMOS5L liberty files and Verilog cell models in `tools/ihp/`
+  (`sg13cmos5l_stdcell_<corner>.lib`, `sg13cmos5l_stdcell.v`, `sg13cmos5l_udp.v`).
+- `. scripts/env.sh` puts the tools on `PATH` and defines `py`. On Linux it uses `python3` and whatever tools are
+  installed; set `PY` to use another Python. Developed on Windows (Git Bash); the Linux path has not been run yet.
+
+**Assemble a firmware file and check its timing:**
+
+```
+. scripts/env.sh
+py -m metronome.asm fw/uart_tx.asm --timing -o uart_tx.hex
+```
+
+`-D NAME=VAL` overrides a `.equ`, for example `-D BAUD=9600`. `--list` prints a listing. The exit code is 1 on a
+timing violation.
+
+**Unit tests of the assembler and the golden model** (Python only, a few seconds):
+
+```
+py -m pytest -q sw/tests
+```
+
+**Simulate the chip** (Icarus + cocotb, 60 MHz clock, tests talk to the chip only through its pins):
+
+```
+py test/run.py test_host                  # host SPI interface and pin routing
+py test/run.py test_uart -k tx_115200     # one test case
+py test/run.py                            # every test_*.py module, in parallel
+```
+
+The run ends with `TESTBENCH_RESULT: PASS|FAIL`.
+
+**Random lockstep of the RTL against the golden model, mutation test, formal proofs:**
+
+```
+py scripts/lockstep.py --seeds 16 --cycles 8000
+py scripts/mutate.py
+scripts/formal.sh                         # or: scripts/formal.sh lane_late
+py formal/teeth.py
+scripts/synth.sh                          # area and pre-layout critical path on the IHP cells
+```
+
+Results of these runs are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
+## Worked example: a UART transmitter in 18 words
+
+This is `fw/uart_tx.asm` (the comment header is shortened). One `@` per bit edge, the timer ticks once per bit.
+
+```
+.equ BAUD 115200
+.equ CLK  60000000
+.equ Q    ((CLK * 256 + BAUD / 2) / BAUD)     ; bit time in 1/256 cycle
+.equ PER  (Q >> 8)
+.equ FRC  (Q & 255)
+.period PER                                   ; tell the timing checker the tick period
+
+        li   r0, PER
+        mts  period, r0
+        li   r0, FRC
+        mts  frac, r0
+        setp d0=1                   ; line idles high
+        sete d0=1
+
+idle:   pull                        ; wait for a byte (osr = byte, ocnt = 8)
+        sync 1                      ; line was idle: start a fresh tick grid, first tick next cycle
+start:  @setp d0=0                  ; start bit
+data:   @out d0                     ; 8 data bits, one per tick
+        br   !oe, data              ; oe: no bits left in osr
+        @setp d0=1                  ; stop bit
+        br   !txne, rest            ; next byte already queued?
+        pull                        ;   yes: start bit on the very next tick
+        jmp  start
+rest:   @nop                        ; hold the stop bit for a full bit time, then go idle
+        jmp  idle
+```
+
+What the assembler says about it (`py -m metronome.asm fw/uart_tx.asm --timing`): the first `@` (the start bit
+after `sync 1`) has slack 0, the other three have slack 518, and the only assumptions are that the two `pull`
+instructions do not stall. With the default defines `PER` is 520 and `FRC` is 213. Between two data bits the lane
+executes `@out` and `br` and nothing else, so the loop is fine down to a period of a few cycles, as stated in the file's
+header. The taken `br !oe, data` costs no extra cycle, which is why the bit time is exactly one tick.
+
+The host side (from the tests; see `test/test_uart.py` and `test/harness.py`): load the file into a lane with
+`Chip.load_asm`, route `d0` to a pin with `route_out`, start the lane with `run`, then `send` bytes to the lane's TX FIFO.
+
+## Protocols
+
+Firmware is in `fw/`, written for this ISA. "Test" is the cocotb module that runs it against an independent model of
+the device at the other end of the wire (`test/models/`). "Words" is the highest program address + 1 as assembled
+with default defines (a lane has 512). Rates are the ones stated in the firmware headers or test docstrings.
+
+| Protocol | Firmware | Lanes | Words | Test | Stated rates |
+|---|---|---|---|---|---|
+| UART TX | `uart_tx.asm` | 1 | 18 | `test_uart.py` | 9600 baud to 15 Mbaud |
+| UART RX (with optional TRACK) | `uart_rx.asm` | 1 | 20 | `test_uart.py` | 9600 baud to 6 Mbaud (7.5 with TRACK); ±2 % clock error at 115200 to 3M |
+| UART RX with auto-baud | `uart_autobaud.asm` | 1 | 48 | `test_uart.py` | measures the rate from a leading 0x55 |
+| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 26 | `test_spi.py` | up to 7.5 MHz SCK in all modes |
+| SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz (6 MHz fails) |
+| QSPI flash read (0x6B) | `qspi_read.asm` | 1 | 50 | `test_spi.py` | up to 15 MHz SCK |
+| I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
+| I2C target (24C02-like) | `i2c_target.asm` | 1 | 94 | `test_i2c.py` | 100 kHz, 400 kHz, 1 MHz |
+| USB 1.1 low speed HID mouse | `usb_ls_device.asm` | 1 | 503 | `test_usb.py` | 1.5 Mbit/s |
+| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes |
+| 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 52 + 109 | `test_ethernet.py` | 10 Mbit/s, ±7 ns jitter, frames up to 796 bytes |
+| JTAG | `jtag.asm` | 1 | 59 | `test_debug.py` | TCK up to 10 MHz (`HALF=3`) |
+| SWD | `swd.asm` | 1 | 208 | `test_debug.py` | 7.5 MHz (`HALF=4`) |
+| PS/2 host | `ps2_host.asm` | 1 | 111 | `test_misc.py` | |
+| 1-Wire master | `onewire.asm` | 1 | 95 | `test_misc.py` | standard speed |
+| WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
+| CAN 2.0A node | `can.asm` | 1 | 478 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header) |
+
+All 78 tests pass on the RTL (19 December 2026): 10 host port tests and 68 protocol tests. `can.asm` reports 5 "unanchored"
+timing notes; nothing reports a violation.
+
+Two demos use lanes together (`test_bridge.py`):
+
+| Demo | Firmware | What it does |
+|---|---|---|
+| UART to SPI bridge | `bridge_uart_rx.asm` + `bridge_spi_tx.asm` | Lane 0 receives UART bytes and hands each one to lane 1, which sends it over SPI. The host does nothing per byte. At 921600 baud the SPI transfer starts about 7 clock cycles after the last data bit. |
+| Trigger | `trigger_match.asm` + `trigger_pulse.asm` | Lane 0 watches a UART line for one byte value and signals lane 3, which drives a pulse an exact number of cycles later. |
+
+Four unrelated protocols running at the same time on four lanes have not been tested together.
+
+## Repository map
+
+| Path | Contents |
+|---|---|
+| `docs/ISA.md` | Normative architecture and instruction set. RTL, model, assembler and tests are written against it. |
+| `docs/ASM.md` | Assembler syntax, directives, timing checker, Python API |
+| `docs/DESIGN.md` | Architecture write-up and the reasoning behind it |
+| `docs/VERIFICATION.md` | Verification write-up, including what was not verified and how AI tools were used |
+| `docs/FLOORPLAN.md` | SRAM macro placement on the 8x4 tile |
+| `docs/info.md`, `info.yaml` | Tiny Tapeout datasheet source and project metadata |
+| `src/` | RTL: `isa.sv` (package), `lane.sv`, `sync_fifo.sv`, `lane_mem.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `config.json` (flow settings and macro placement) |
+| `sw/metronome/` | `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `isa.py`, `model.py` golden model, `randprog.py` random program generator |
+| `sw/tests/` | Unit tests of the assembler and the golden model |
+| `fw/` | Firmware, one `.asm` file per lane program |
+| `test/` | cocotb tests (`test_*.py`), shared harness `harness.py`, runner `run.py`, device models in `models/`, lockstep testbench in `lockstep/` |
+| `formal/` | SymbiYosys tasks, properties, `teeth.py` mutation check of the proofs |
+| `scripts/` | `lockstep.py`, `mutate.py`, `formal.sh`, `synth.sh`, `env.sh` |
+| `.github/workflows/` | Tiny Tapeout CI (`test`, `gds`, `docs`, `fpga`) and `verify` (the whole verification suite) |
+
+## Limits
+
+- **No place and route has been run locally.** The GDS, precheck and gate-level jobs exist only as the Tiny Tapeout
+  workflows in `.github/workflows/` and have not been run.
+  The floorplan in `docs/FLOORPLAN.md` is checked by arithmetic only.
+- **Timing is pre-layout.** `scripts/synth.sh` maps to the IHP cells with yosys and ABC. The slow-corner
+  (1.08 V, 125 C) result is a critical path of about 7.5 ns against a 16.6 ns clock period in `src/config.json`.
+  It has no wires and no SRAM timing. It is not a signoff number.
+- **Area.** The same synthesis reports 287920 um2 of standard cells (8 SRAM macros not counted, 2383 flip-flops).
+  The SRAM macros take 0.225 mm2 (`docs/FLOORPLAN.md`) and the die is 1.225 mm2.
+- **No silicon and no real-device test.** All protocol tests run against Python models of the other end, written for
+  this project. Passing them does not show interoperability with real devices.
+- **Not every instruction behaviour is proven.** The formal proofs cover the lane, the FIFO and the SPI block, under
+  stated assumptions. The top-level wiring (`metronome_core.sv`) is covered by simulation only.
+- **The `LATE == 0` guarantee has conditions.** The formal proof of it assumes an integer tick period, a `SYNC` before the
+  first `@`, `MODE.TRACK` off, no write to `PERIOD`/`FRAC`/`MODE` after the `SYNC`, and a host that never clears `LATE`.
+  See [docs/VERIFICATION.md](docs/VERIFICATION.md). `WAIT.T` timeouts consume a tick without setting `LATE` by design.
+- **FIFO stalls are not covered by the static check.** The assembler assumes `pull`, `pop`, `push` and `psh` do not stall,
+  and lists those as assumptions.
+- **Programs are limited to 512 words per lane, 16-bit unsigned arithmetic, 8 registers.** The USB firmware uses 503.
+- **Ethernet frames must fit in a lane's memory:** up to 756 bytes sent and 796 received, not the 1514 bytes of a full-size
+  frame. Frames that arrive while the host is still reading the previous one are dropped and reported.
+- **The USB device does not resend a report whose ACK was lost**, and answers string requests with STALL.
+- **Host SPI is at most clk/8** (7.5 MHz at 60 MHz).
+- `info.yaml` has empty `author` and `discord` fields.
+
+## Use of AI tools
+
+The design and its integration were done by Claude (Claude Code). Claude Sonnet subagents wrote firmware, models, tests
+and proofs in parallel. Details and the consequences for verification are in
+[docs/VERIFICATION.md](docs/VERIFICATION.md#how-ai-tools-were-used).
+
+## License
+
+See `LICENSE`.

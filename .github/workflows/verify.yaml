@@ -1,0 +1,42 @@
+# Everything the Tiny Tapeout `test` job does not run: all protocol tests, the assembler and model unit tests,
+# the random lockstep, the mutation test and the formal proofs.
+name: verify
+on: [push, workflow_dispatch]
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: protocols, run: "py test/run.py"}
+          - {name: unit, run: "cd sw && py -m unittest tests.test_asm tests.test_model"}
+          - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
+          - {name: mutation, run: "py scripts/mutate.py -j 4"}
+          - {name: formal, run: "bash scripts/formal.sh"}
+          - {name: formal-teeth, run: "py formal/teeth.py"}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r test/requirements.txt
+      - name: Install OSS CAD Suite (Icarus, Yosys, SymbiYosys, solvers)
+        run: |
+          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
+          tar -xzf /tmp/suite.tgz -C /tmp
+      - name: ${{ matrix.name }}
+        run: |
+          # The suite goes last on PATH so that its bundled Python does not hide the one with cocotb.
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          . scripts/env.sh
+          ${{ matrix.run }}
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.name }}
+          path: |
+            build/**/*.log
+            test/sim_build/**/results.xml

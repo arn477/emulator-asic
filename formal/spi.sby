@@ -1,0 +1,23 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+prove: depth 64
+cover: depth 40
+multiclock off
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+prove: read_slang --top spi_props host_spi.sv spi_props.sv
+cover: read_slang -DCOVER --top spi_props host_spi.sv spi_props.sv
+prep -top spi_props
+
+[files]
+../src/host_spi.sv
+spi_props.sv

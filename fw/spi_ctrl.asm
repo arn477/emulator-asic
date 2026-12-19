@@ -1,0 +1,56 @@
+; spi_ctrl.asm - SPI controller (chip is the bus master), full duplex, modes 0-3, MSB first.
+;
+; Purpose : clocks every byte from the host's TX FIFO out on MOSI while sampling MISO, and returns the received bytes.
+;           CS_n is asserted before the first byte of a frame and released after the byte whose tag is set.
+; Pins    : out slots  d0 = MOSI,  d1 = CS_n (active low),  ck = SCK;  in slot  i0 = MISO.
+; Defines : MODE   SPI mode 0..3 (CPOL = MODE>>1, CPHA = MODE&1), default 0,
+;           SCK_HZ SCK frequency in Hz (default 1000000; half period = CLK/(2*SCK_HZ) cycles, fraction carried by the
+;                  tick timer), CLK chip clock in Hz (default 60000000).
+;           The half period must be at least 2 cycles for the code; MISO is sampled 2 cycles before the edge reaches
+;           the pad, so against a slave that changes MISO at the SCK edge the fastest that works is a half period of
+;           4 cycles (7.5 MHz, proven in all modes; 10 MHz fails in mode 0).
+; FIFO    : TX FIFO (host -> lane): bytes to send; tag = last byte of the frame (CS_n goes high after it).
+;           RX FIFO (lane -> host): one byte per TX byte, tag copied from the TX byte, so the last byte of a
+;           frame comes back with tag 1.
+; Timing  : two ticks per bit, a tick is half an SCK period. CPHA=0: tick 1 = `in` + leading edge, tick 2 = `out` of the
+;           next bit + trailing edge (bit 7 is put on MOSI before the first edge). CPHA=1: the same two ticks, entered in
+;           the other order. Edges use `side=t` (toggle) so one loop serves all four modes.
+;           Longest path between two `@` is 1 instruction, between bytes the grid is restarted with `sync`.
+
+.equ MODE   0
+.equ SCK_HZ 1000000
+.equ CLK    60000000
+.equ CPOL   (MODE >> 1)
+.equ CPHA   (MODE & 1)
+.equ HQ     ((CLK * 256 + SCK_HZ) / (2 * SCK_HZ))     ; half period in 1/256 cycle
+.equ PER    (HQ >> 8)
+.equ FRC    (HQ & 255)
+.period PER
+
+        li   r0, PER
+        mts  period, r0
+        li   r0, FRC
+        mts  frac, r0
+        ldi  r0, 1
+        mts  mode, r0               ; MSB first
+        setp d0=0, d1=1, ck=CPOL    ; CS_n high, SCK at its idle level
+        sete d0=1, d1=1, ck=1
+
+idle:   pull                        ; first byte of a frame (stalls until the host sends it)
+        setp d1=0                   ; CS_n low
+byte:   sync 5                      ; start a tick grid; 5 cycles of CS / MOSI setup before the first edge
+        jmp  (PRE0 + CPHA * (LB - PRE0))
+PRE0:   out  d0                     ; CPHA=0 only: bit 7 on MOSI before the first edge
+LA:     @in  i0, side=t             ; CPHA=0: sample + leading edge.  CPHA=1: sample + trailing edge
+        br   bd, done               ; 8 bits in
+LB:     @out d0, side=t             ; CPHA=0: next bit + trailing edge.  CPHA=1: bit + leading edge
+        jmp  LA
+done:   @tgl ((1 - CPHA) << 4)      ; CPHA=0: the last trailing edge. CPHA=1: SCK is idle already, one tick of hold
+        br   !tag, more
+        @setp d1=1                  ; last byte of the frame: CS_n high one tick after the last edge
+        push tag
+        dly  8                      ; CS_n high time
+        jmp  idle
+more:   push
+        pull                        ; next byte of the frame
+        jmp  byte
