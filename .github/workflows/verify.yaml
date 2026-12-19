@@ -1,5 +1,6 @@
 # Everything the Tiny Tapeout `test` job does not run: all protocol tests, the assembler and model unit tests,
-# the random lockstep, the mutation test and the formal proofs.
+# the random lockstep, the mutation test, the formal proofs, the random power-up runs (scripts/randinit.py) and the
+# Yosys structural checks (scripts/structural_check.sh).
 name: verify
 on: [push, workflow_dispatch]
 jobs:
@@ -15,6 +16,8 @@ jobs:
           - {name: blocks, run: "py test/run.py --blocks"}
           - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
           - {name: mutation, run: "py scripts/mutate.py -j 4"}
+          - {name: randinit, run: "py scripts/randinit.py --seeds 3"}
+          - {name: structural, run: "bash scripts/structural_check.sh"}
           - {name: formal, run: "bash scripts/formal.sh"}
           - {name: formal-teeth, run: "py formal/teeth.py"}
     name: ${{ matrix.name }}

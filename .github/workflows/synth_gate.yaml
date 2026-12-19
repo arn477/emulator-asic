@@ -1,0 +1,45 @@
+# Synthesis regression gate (scripts/synth_gate.py): chip area, sequential area, cell count and ABC delay of the
+# flattened design, and the area of every module, against scripts/synth_baseline.json. Fails when one grows by more than
+# 3 percent; refresh the baseline in the PR that causes it on purpose (python3 scripts/synth_gate.py --update-baseline).
+name: synth_gate
+on: [push, pull_request]
+jobs:
+  synth_gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Same pin as .devcontainer/Dockerfile and gl_smoke.yaml. The baseline depends on it: bump both together.
+      IHP_PDK_REF: b1dafc43fb0553f475d27e8550d56bda2540f64c
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install OSS CAD Suite (Yosys)
+        run: |
+          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
+          tar -xzf /tmp/suite.tgz -C /tmp
+      - name: Fetch the IHP standard-cell views into tools/ihp
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git /tmp/pdk
+          cd /tmp/pdk
+          git sparse-checkout init --cone
+          git sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
+          git checkout "$IHP_PDK_REF"
+          cd "$GITHUB_WORKSPACE"
+          lib=/tmp/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
+          mkdir -p tools/ihp
+          for f in "$lib"/lib/*.lib "$lib"/verilog/*.v; do ln -sf "$f" tools/ihp/; done
+          ls tools/ihp
+      - name: Synthesis gate
+        run: |
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          python3 scripts/synth_gate.py
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-synth-gate
+          path: |
+            build/syn/**/*.log
+            build/syn/**/stat.txt
+            build/syn/**/modules.txt
