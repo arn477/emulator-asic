@@ -17,9 +17,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 20,
-
-  "//": "Signoff at 20 ns (50 MHz) in the slow corner (1.08 V, 125 C). At 16.6 ns the slow corner misses by 2.56 ns while typ has +4.66 ns, so the demo board is expected to run at 60 MHz at typical conditions. Restoring 16.6 ns is tracked on branch timing-60mhz.",
+  "CLOCK_PERIOD": 16.6,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -137,6 +135,14 @@
 
   "//": "Clock",
   "RUN_CTS": 1,
+
+  "//": "Timing closure at 60 MHz. The resizer sees placement/global-route parasitics, which are ~3 ns",
+  "//": "optimistic against the final RCX in the slow corner (SRAM clk-to-Q alone is 5.3 ns there), so it",
+  "//": "must repair to a large positive setup margin; plus timing-driven placement and a post-GRT repair.",
+  "PL_TIMING_DRIVEN": true,
+  "RUN_POST_GRT_RESIZER_TIMING": true,
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 4.0,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 4.0,
 
   "//": "Don't generate power rings",
   "FP_PDN_MULTILAYER": 0,
