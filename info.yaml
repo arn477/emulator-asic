@@ -1,7 +1,7 @@
 # Tiny Tapeout project information
 project:
   title:        "Metronome: deadline-driven protocol emulator"
-  author:       ""
+  author:       "Arnav Chaturvedi, Surya Vasudev"
   discord:      ""
   description:  "Four 16-bit protocol-engine lanes with tick timers, CRC, FIFOs, a pin crossbar and an SPI host port"
   language:     "SystemVerilog"
