@@ -10,8 +10,8 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-# Order matters: the package first.
-PROJECT_SOURCES = isa.sv sync_fifo.sv lane_mem.sv lane.sv host_spi.sv metronome_core.sv tt_um_metronome.sv sram_bb.v
+# RTL list and order come from info.yaml (single source of truth).
+PROJECT_SOURCES := $(shell python3 ../scripts/filelist.py --sep ' ')
 
 # Behavioural model of the IHP SRAM macro (RTL and gate level simulation).
 # SIM also skips the macro's blackbox declaration in src/sram_bb.v.

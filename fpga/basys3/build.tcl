@@ -21,9 +21,17 @@ if {[llength [get_parts -quiet $part]] == 0} {
     }
 }
 file mkdir $out
-foreach f {isa.sv sync_fifo.sv lane_mem.sv lane.sv host_spi.sv metronome_core.sv tt_um_metronome.sv} {
-    read_verilog -sv src/$f
+# RTL list from info.yaml (single source of truth); sram_fpga.sv replaces the sram_bb.v blackbox.
+set in_list 0
+set fh [open info.yaml r]
+foreach line [split [read $fh] "\n"] {
+    if {[regexp {^\s*source_files:\s*$} $line]} { set in_list 1; continue }
+    if {!$in_list} continue
+    if {[regexp {^\s+-\s*["']?([^"'\s]+)["']?} $line -> f]} {
+        if {$f ne "sram_bb.v"} { read_verilog -sv src/$f }
+    } elseif {[string trim $line] ne ""} break
 }
+close $fh
 read_verilog -sv [glob fpga/basys3/*.sv]
 read_xdc fpga/basys3/timing.xdc
 if {$part eq "xc7a35tcpg236-1"} { read_xdc fpga/basys3/basys3.xdc }

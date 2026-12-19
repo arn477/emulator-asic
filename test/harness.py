@@ -24,26 +24,33 @@ ROOT = os.path.dirname(HERE)
 CLK_PS = 16666  # 60 MHz rounded to an even number of ps
 CLK_PER_US = 60  # clock cycles per microsecond
 
-# Host register addresses (docs/ISA.md section 7)
-R_ID, R_VERSION, R_RUN, R_LRST, R_FAULT, R_IRQ, R_EVT, R_IRQEN = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
-R_MEMLANE, R_MEMADRL, R_MEMADRH, R_MEMDATA, R_SRC0, R_SRC1, R_STATE = 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E
-R_UIOCFG, R_UOCFG, R_INSEL = 0x20, 0x2A, 0x30
+# Host register addresses (docs/ISA.md section 7). The map lives in sw/metronome/regs.py.
+_SW = os.path.join(ROOT, "sw")
+if _SW not in sys.path:
+    sys.path.insert(0, _SW)
+from metronome import regs as _regs  # noqa: E402
+
+R_ID, R_VERSION, R_RUN, R_LRST = (_regs.addr(n) for n in ("ID", "VERSION", "RUN", "LRST"))
+R_FAULT, R_IRQ, R_EVT, R_IRQEN = (_regs.addr(n) for n in ("FAULT", "IRQ", "EVT", "IRQEN"))
+R_MEMLANE, R_MEMADRL, R_MEMADRH, R_MEMDATA = (_regs.addr(n) for n in ("MEMLANE", "MEMADRL", "MEMADRH", "MEMDATA"))
+R_SRC0, R_SRC1, R_STATE = (_regs.addr(n) for n in ("SRC0", "SRC1", "STATE"))
+R_UIOCFG, R_UOCFG, R_INSEL = (_regs.addr(n) for n in ("UIOCFG", "UOCFG", "INSEL01"))
 
 
 def r_data(n):
-    return 0x10 + 4 * n
+    return _regs.addr("DATA", n)
 
 
 def r_datat(n):
-    return 0x11 + 4 * n
+    return _regs.addr("DATAT", n)
 
 
 def r_level(n):
-    return 0x12 + 4 * n
+    return _regs.addr("LEVEL", n)
 
 
 def r_pc(n):
-    return 0x13 + 4 * n
+    return _regs.addr("PC", n)
 
 
 SLOTS = {"d0": 0, "d1": 1, "d2": 2, "d3": 3, "ck": 4}

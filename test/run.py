@@ -2,6 +2,8 @@
 """Cross-platform cocotb runner (no make needed).
 
     python test/run.py [module ...] [-k testcase_regex] [--gl netlist.v] [-j N] [--waves]
+    python test/run.py --smoke [--gl netlist.v]      short fixed list (SMOKE below), RTL or gate level
+    python test/run.py --blocks [block ...]          block (component) testbenches, see test/blocks/run_blocks.py
 
 Builds once (sim_build/rtl or sim_build/gl), then runs each module in its own copy of the build directory
 in parallel (sim_build/<rtl|gl>/run_<pid>/<module>). Exit code is non-zero on any failure; a module with no results counts as a failure.
@@ -21,17 +23,53 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SRC = os.path.join(ROOT, "src")
-PROJECT_SOURCES = ["isa.sv", "sync_fifo.sv", "lane_mem.sv", "lane.sv", "host_spi.sv",
-                   "metronome_core.sv", "tt_um_metronome.sv", "sram_bb.v"]
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+from filelist import rtl_sources  # noqa: E402  (info.yaml is the single source of truth)
 SRAM_MODEL = [os.path.join(HERE, "sram_model", f) for f in
               ("RM_IHPSG13_1P_256x16_c2_bm_bist.v", "RM_IHPSG13_1P_core_behavioral_bm_bist.v")]
 PDK_CELLS = [os.path.join(ROOT, "tools", "ihp", f) for f in ("sg13cmos5l_udp.v", "sg13cmos5l_stdcell.v")]
+SHIM_CELLS = os.path.join(HERE, "sim_build", "gl", "sg13cmos5l_stdcell_shim.v")
+
+
+def shimmed_cells():
+    """Icarus does not drive the `delayed_<pin>` nets that $setuphold creates in the IHP cell models, so every
+    flip-flop reads X. Writes (once) a copy of the model where those nets are plain wires from the pin
+    (zero-delay, which is what a functional simulation wants) and returns its path."""
+    import re
+    src = PDK_CELLS[1]
+    if os.path.exists(SHIM_CELLS) and os.path.getmtime(SHIM_CELLS) >= os.path.getmtime(src):
+        return SHIM_CELLS
+
+    def add_assigns(m):
+        names = [n.strip() for n in m.group(1).split(",")]
+        return m.group(0) + " " + " ".join(f"assign {n} = {n[len('delayed_'):]};" for n in names)
+
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
+    text = re.sub(r"wire\s+((?:delayed_\w+\s*,\s*)*delayed_\w+)\s*;", add_assigns, text)
+    os.makedirs(os.path.dirname(SHIM_CELLS), exist_ok=True)
+    tmp = f"{SHIM_CELLS}.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, SHIM_CELLS)
+    return SHIM_CELLS
+
+
+# Short smoke list: fast, distinct tests of the host interface and each protocol family. One place, used by
+# `--smoke` (gate-level smoke in .github/workflows/gl_smoke.yaml). module -> test case names.
+SMOKE = {
+    "test_host": ["test_id_version", "test_pin_routing_inputs"],
+    "test_uart": ["test_tx_115200"],
+    "test_spi": ["test_flash_jedec_read"],
+    "test_i2c": ["test_ctrl_1m"],
+    "test_usb": ["test_bus_reset"],
+}
 
 
 def sources(gl):
     if gl:
-        return SRAM_MODEL + PDK_CELLS + [os.path.abspath(gl), os.path.join(HERE, "tb.v")]
-    return SRAM_MODEL + [os.path.join(SRC, f) for f in PROJECT_SOURCES] + [os.path.join(HERE, "tb.v")]
+        return SRAM_MODEL + [PDK_CELLS[0], shimmed_cells()] + [os.path.abspath(gl), os.path.join(HERE, "tb.v")]
+    return SRAM_MODEL + rtl_sources(SRC) + [os.path.join(HERE, "tb.v")]
 
 
 def build_kwargs(gl, waves, build_dir):
@@ -117,7 +155,20 @@ def main():
     ap.add_argument("--gl", metavar="NETLIST", help="run on this gate-level netlist")
     ap.add_argument("-j", type=int, default=0, help="parallel jobs (default: min(cpus, modules))")
     ap.add_argument("--waves", action="store_true", help="dump <module>.fst in the module's sim_build dir")
+    ap.add_argument("--smoke", action="store_true", help="run only the tests listed in SMOKE (combine with --gl)")
+    ap.add_argument("--blocks", action="store_true",
+                    help="run the block testbenches (positional arguments are block names)")
     a = ap.parse_args()
+
+    if a.blocks:
+        sys.path.insert(0, os.path.join(HERE, "blocks"))
+        from run_blocks import run_blocks
+        return run_blocks(a.modules, a.filt, a.j, a.waves)
+    if a.smoke:
+        if a.modules or a.filt:
+            ap.error("--smoke takes no modules and no -k")
+        a.modules = list(SMOKE)
+        a.filt = "(" + "|".join(t for ts in SMOKE.values() for t in ts) + ")$"
 
     mods = [m[:-3] if m.endswith(".py") else m for m in a.modules]
     mods = [os.path.basename(m) for m in mods]
@@ -128,6 +179,7 @@ def main():
         print("TESTBENCH_RESULT: FAIL")
         return 1
 
+    filt_given = bool(a.filt)
     mode = "gl" if a.gl else "rtl"
     base = os.path.join(HERE, "sim_build", mode)
     # Each invocation works in its own directory, so any number of runs can go in parallel. It is removed
@@ -157,6 +209,8 @@ def main():
                 except ET.ParseError as e:
                     err = err or f"unreadable results: {e}"
             if not results:
+                if filt_given and not err:
+                    continue  # -k matched nothing in this module: not a failure (checked after the loop)
                 failed += 1
                 print(f"FAIL {module}::<no results>  {err}")
                 continue
@@ -172,6 +226,9 @@ def main():
                 # runner raised although every parsed test passed: treat as failure
                 failed += 1
                 print(f"FAIL {module}::<runner>  {err}")
+    if filt_given and total == 0 and not failed:
+        failed += 1
+        print(f"FAIL no test matched {a.filt!r}")
     print(f"{total} tests, {failed} failed, {time.time() - t0:.0f}s")
     if failed or a.waves:
         print(f"logs and waves kept in {base}")

@@ -99,11 +99,12 @@ if "cocotb" in sys.modules:  # loaded by the simulator
 else:
     def run(job):
         from cocotb_tools.runner import get_runner
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        from filelist import rtl_sources
         case, only = job
         real = case == "link"
         d = os.path.join(ROOT, "build", "basys3_sim", f"{case}_{only}")
-        src = [os.path.join(ROOT, "src", f) for f in ("isa.sv", "sync_fifo.sv", "lane_mem.sv", "lane.sv", "host_spi.sv",
-                                                      "metronome_core.sv", "tt_um_metronome.sv")]
+        src = rtl_sources(os.path.join(ROOT, "src"), exclude=("sram_bb.v",))  # sram_fpga.sv replaces it
         src += [os.path.join(HERE, f) for f in ("sram_fpga.sv", "usb_bridge.sv", "basys3_top.sv")]
         r = get_runner("icarus")
         r.build(sources=src, hdl_toplevel="basys3_top", build_dir=d, defines={"SIM": "1"}, build_args=["-g2012"],

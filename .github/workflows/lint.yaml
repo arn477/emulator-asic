@@ -1,0 +1,17 @@
+# Fast RTL lint gate: verilator -Wall, fails on any warning not waived in scripts/lint_waivers.vlt.
+name: lint
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install OSS CAD Suite
+        run: |
+          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
+          tar -xzf /tmp/suite.tgz -C /tmp
+      - name: Lint
+        run: |
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          bash scripts/lint.sh

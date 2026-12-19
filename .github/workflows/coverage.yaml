@@ -1,0 +1,35 @@
+# Code (Verilator line/toggle) and functional (ISA, host interface) coverage of the RTL by the test suite.
+# Informational: it never gates a merge. The report is uploaded as an artifact.
+name: coverage
+on: [push, workflow_dispatch]
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r test/requirements.txt
+      - name: Install OSS CAD Suite (Verilator, Icarus)
+        run: |
+          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
+          tar -xzf /tmp/suite.tgz -C /tmp
+      - name: Coverage
+        run: |
+          # The suite goes last on PATH so that its bundled Python does not hide the one with cocotb.
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          . scripts/env.sh
+          py scripts/coverage.py -j "$(nproc)" | tee coverage-summary.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-report
+          path: |
+            coverage-summary.txt
+            build/coverage/summary.txt
+            build/coverage/uncovered.txt
+            build/coverage/merged.dat
+            build/coverage/annotated/

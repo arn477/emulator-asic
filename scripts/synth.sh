@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."; . scripts/env.sh
 corner=${1:-slow_1p08V_125C}; ps=${2:-9000}
 lib=tools/ihp/sg13cmos5l_stdcell_$corner.lib
 out=build/syn/$corner; mkdir -p "$out"
-SRC="src/isa.sv src/sync_fifo.sv src/lane_mem.sv src/lane.sv src/host_spi.sv src/metronome_core.sv src/tt_um_metronome.sv src/sram_bb.v"
+SRC=$(python3 scripts/filelist.py --prefix src --sep " ")
 yosys -q -l "$out/yosys.log" -p "
   read_verilog -sv $SRC
   synth -top tt_um_metronome -flatten -noabc
