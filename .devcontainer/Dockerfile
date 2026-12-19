@@ -23,7 +23,8 @@ RUN set -eux; \
     tar -xzf /tmp/suite.tgz -C /opt; rm /tmp/suite.tgz
 
 # Standalone Icarus Verilog for cocotb. The suite's vvp wrapper forces the suite's own lib/ dir, whose libgpi.so
-# (a cocotb dev build) does not match pip's cocotb ("undefined symbol: gpi_debug_enabled"). v12_0 matches the
+# (a cocotb dev build) does not match pip's cocotb ("undefined symbol: gpi_debug_enabled"; seen with the
+# linux-arm64 build, while the x64 build in CI works). v12_0 matches the
 # apt iverilog that the Tiny Tapeout test job gets on ubuntu-24.04. Installed in /usr/local/bin, ahead of the suite.
 ARG IVERILOG_REF=v12_0
 RUN set -eux; \
