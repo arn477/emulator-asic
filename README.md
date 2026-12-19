@@ -60,15 +60,18 @@ All commands run from the repository root in Git Bash.
 
 **What a fresh clone needs.** `tools/` is not tracked (`.gitignore`). A fresh clone has to provide:
 
-- Python 3.11 or newer, and `pip install -r test/requirements.txt` (cocotb, pytest). The assembler and golden model
-  use only the standard library.
+- Python 3.11 or newer and [uv](https://docs.astral.sh/uv/): `uv sync --frozen` creates `.venv` from `uv.lock`
+  (cocotb, pytest) and installs `metronome` (`sw/metronome`) in it, so `uv run python ...` needs no `PYTHONPATH`.
+  Without uv, `pip install -r test/requirements.txt` works too (that file is generated from `uv.lock`; regenerate
+  with `bash scripts/check_requirements.sh --write`). The assembler and golden model use only the standard library.
 - Icarus Verilog (`iverilog`) on `PATH`, for the cocotb tests and the lockstep check.
 - For `scripts/formal.sh`, `formal/teeth.py`, `scripts/synth.sh`: the OSS CAD Suite (yosys with the slang plugin,
   SymbiYosys, bitwuzla). `scripts/env.sh` expects it in `tools/suite/oss-cad-suite`.
 - For `scripts/synth.sh` and gate-level runs: the IHP SG13CMOS5L liberty files and Verilog cell models in `tools/ihp/`
   (`sg13cmos5l_stdcell_<corner>.lib`, `sg13cmos5l_stdcell.v`, `sg13cmos5l_udp.v`).
-- `. scripts/env.sh` puts the tools on `PATH` and defines `py`. On Linux it uses `python3` and whatever tools are
-  installed; set `PY` to use another Python. Developed on Windows (Git Bash); the Linux path has not been run yet.
+- `. scripts/env.sh` puts the tools on `PATH` and defines `py`. On Linux it runs `py` through `uv run --frozen` when uv
+  is installed, else `python3` (set `PY` to choose it, `PY_NO_UV=1` to skip uv).
+  Developed on Windows (Git Bash); the Linux path has not been run yet.
 
 **Assemble a firmware file and check its timing:**
 

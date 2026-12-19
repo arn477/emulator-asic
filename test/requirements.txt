@@ -1,2 +1,9 @@
-pytest==8.4.2
-cocotb>=2.0.1
+# Generated from uv.lock by scripts/check_requirements.sh --write. Do not edit by hand.
+cocotb==2.1.0
+colorama==0.4.6 ; sys_platform == 'win32'
+find-libpython==0.5.1
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+pygments==2.21.0
+pytest==9.2.0

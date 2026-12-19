@@ -10,3 +10,4 @@ xsim.dir/
 *.log
 *.pb
 *.wdb
+.venv/
