@@ -22,8 +22,9 @@ from metronome.disasm import disassemble  # noqa: E402
 from metronome.model import Cluster  # noqa: E402
 from metronome.randprog import random_program  # noqa: E402
 
-RTL = ["isa.sv", "sync_fifo.sv", "lane_mem.sv", "lane.sv", "host_spi.sv", "metronome_core.sv",
-       "tt_um_metronome.sv"]
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+from filelist import source_names  # noqa: E402
+RTL = [n for n in source_names() if n != "sram_bb.v"]  # the behavioural SRAM model replaces the blackbox
 SRAM = ["RM_IHPSG13_1P_256x16_c2_bm_bist.v", "RM_IHPSG13_1P_core_behavioral_bm_bist.v"]
 PROFILES = ["mixed", "shift", "timer", "control", "data"]
 STATES = ["IDLE", "FETCH", "EXEC", "MEM2"]

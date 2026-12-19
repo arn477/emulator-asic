@@ -115,6 +115,7 @@ the lane is not in `EXEC` with a `PULL`, `POP` or `MTS OSR` instruction, the lan
 
 `[15:12]` is the opcode. `[11]` is `S` (the `@` prefix) except where noted. Unused fields must be zero and are ignored.
 
+<!-- BEGIN GENERATED: insns -->
 | Op | Mnemonic | [11] | [10:0] |
 |---|---|---|---|
 | 0 | `OUT` | S | `side[10:9] c[8] r[7] code[6:5] p[4] slot[3:2] w[1:0]` |
@@ -133,6 +134,7 @@ the lane is not in `EXEC` with a `PULL`, `POP` or `MTS OSR` instruction, the lan
 | 13 | `MFS`/`MTS` | S | `to[10] r[9:7] 0[6:4] sreg[3:0]` |
 | 14 | misc | S | `sub[10:8] arg[7:0]` |
 | 15 | `DLY` | ignored | `0[10:9] t[8] n[7:0]` |
+<!-- END GENERATED: insns -->
 
 Unless stated otherwise, the next `pc` is `pc + 1`.
 
@@ -301,6 +303,7 @@ SPI mode 0, MSB first, `SCK` at most clk/8. `CS_n` low frames a transaction. Fir
 - Write: each following byte is written; the address increments after each byte, except for `0x0B` and `0x10-0x1F`.
 - Read: one dummy byte, then data bytes, with the same increment rule.
 
+<!-- BEGIN GENERATED: regs -->
 | Addr | Name | Access |
 |---|---|---|
 | 0x00 | `ID` | R: 0x4D |
@@ -324,6 +327,7 @@ SPI mode 0, MSB first, `SCK` at most clk/8. `CS_n` low frames a transaction. Fir
 | 0x2A-0x2F | `UOCFG` | RW: output config of `uo[2..7]` |
 | 0x30+2n | `INSEL` n | RW: `in0` `[3:0]`, `in1` `[7:4]` |
 | 0x31+2n | `INSEL` n | RW: `in2` `[3:0]`, `in3` `[7:4]` |
+<!-- END GENERATED: regs -->
 
 `IRQ` pin = OR of (`irq & IRQEN[3:0]`) and (`RX not empty & IRQEN[7:4]`). A lane linked to another lane's FIFO never
 fills its own RX FIFO. After reset all registers are 0, so all protocol pins are undriven.

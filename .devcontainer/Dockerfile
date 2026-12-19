@@ -50,5 +50,14 @@ ENV PDK_ROOT=/opt/pdk \
     YOSYSHQ_ROOT=/opt/oss-cad-suite/ \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/oss-cad-suite/bin
 
-COPY test/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
+# uv manages the Python dependencies (pyproject.toml + uv.lock). The venv lives outside the bind-mounted workspace
+# and is first on PATH, so `python` and `cocotb-config` resolve to it. It is built on the image's own Python (cocotb
+# needs a shared libpython; uv-managed standalone builds have caused trouble). post-create.sh installs the project.
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
+ENV UV_PYTHON=/usr/local/bin/python3 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_LINK_MODE=copy \
+    PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml uv.lock /tmp/uvsync/
+RUN cd /tmp/uvsync && uv sync --frozen --no-install-project --group test && rm -rf /tmp/uvsync

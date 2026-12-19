@@ -2,7 +2,21 @@ name: gds
 
 on:
   push:
+    # Hardening takes ~45 min: only run it when something that affects the layout or the GL test changes.
+    paths:
+      - 'src/**'
+      - 'info.yaml'
+      - '*.py'              # root-level LibreLane plugin (librelane_plugin_sram_pdn.py, odb_stripes.py)
+      - 'test/Makefile'
+      - 'test/tb.v'
+      - 'test/sram_model/**'
+      - '.github/workflows/gds.yaml'
   workflow_dispatch:
+
+# A newer push to the same branch cancels the run in progress instead of queueing behind it.
+concurrency:
+  group: gds-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   gds:

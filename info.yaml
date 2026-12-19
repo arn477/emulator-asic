@@ -12,7 +12,8 @@ project:
 
   top_module:  "tt_um_metronome"
 
-  # Source files must be in ./src. Keep PROJECT_SOURCES in test/Makefile in step.
+  # Source files must be in ./src. This list is the single source of truth: tests, synthesis, lockstep
+  # and the FPGA flow read it via scripts/filelist.py (`--check` verifies the formal/FPGA subsets).
   source_files:
     - "isa.sv"
     - "sync_fifo.sv"

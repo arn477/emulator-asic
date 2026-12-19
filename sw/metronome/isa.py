@@ -3,6 +3,40 @@
 NOP_WORD = 0xE000
 NWORDS = 512
 
+# Opcodes, ir[15:12].  Names match the OP_* constants of src/isa.sv (lower case).
+OPCODE = {
+    "out": 0, "in": 1, "set": 2, "wait": 3, "br": 4, "jmp": 5, "djnz": 6, "ldi": 7,
+    "ldih": 8, "addi": 9, "cmpi": 10, "alu": 11, "mem": 12, "sreg": 13, "misc": 14, "dly": 15,
+}
+# Jump kinds, ir[10:9] (JK_*).
+JUMP_KIND = {"jmp": 0, "call": 1, "ret": 2, "jr": 3}
+# Shift widths, ir[1:0] of IN/OUT (SW_*); "extra" is the stuff bit (OUT) / drop bit (IN).
+SHIFT_W = {"1": 0, "2": 1, "4": 2, "extra": 3}
+# Pin codings, ir[6:5] of IN/OUT (CODE_*).
+CODE = {"raw": 0, "inv": 1, "nrzi": 2, "nrzm": 3}
+# Lane states (ST_*), RTL only; docs/ISA.md section 3.
+LANE_STATE = {"idle": 0, "fetch": 1, "exec": 2, "mem2": 3}
+
+# Instruction formats, docs/ISA.md section 5: (opcode, mnemonic, bit [11], bits [10:0]).
+INSN_FORMATS = (
+    (0, "`OUT`", "S", "`side[10:9] c[8] r[7] code[6:5] p[4] slot[3:2] w[1:0]`"),
+    (1, "`IN`", "S", "`side[10:9] c[8] r[7] code[6:5] 0[4] slot[3:2] w[1:0]`"),
+    (2, "`SETP`/`SETE`", "S", "`e[10] mask[9:5] val[4:0]`"),
+    (3, "`WAIT`", "S", "`0[10:6] t[5] cond[4:0]`"),
+    (4, "`BR`", "off[6]", "`off[5:0] -> [10:5], cond[4:0]` (signed 7-bit offset in [11:5])"),
+    (5, "`JMP` group", "S", "`k[10:9] addr[8:0]`"),
+    (6, "`DJNZ`", "S", "`rd[10:8] off[7:0]` (signed)"),
+    (7, "`LDI`", "S", "`rd[10:8] imm[7:0]`"),
+    (8, "`LDIH`", "S", "`rd[10:8] imm[7:0]`"),
+    (9, "`ADDI`", "S", "`rd[10:8] imm[7:0]` (signed)"),
+    (10, "`CMPI`", "S", "`rd[10:8] imm[7:0]` (zero-extended)"),
+    (11, "`ALU`", "S", "`0[10] fn[9:6] rd[5:3] rs[2:0]`"),
+    (12, "`LD`/`ST`", "S", "`st[10] rd[9:7] rs[6:4] imm[3:0]`"),
+    (13, "`MFS`/`MTS`", "S", "`to[10] r[9:7] 0[6:4] sreg[3:0]`"),
+    (14, "misc", "S", "`sub[10:8] arg[7:0]`"),
+    (15, "`DLY`", "ignored", "`0[10:9] t[8] n[7:0]`"),
+)
+
 COND = {
     "al": 0, "z": 1, "c": 2, "bd": 3, "p0": 4, "p1": 5, "p2": 6, "p3": 7,
     "edge": 8, "txne": 9, "rxnf": 10, "oe": 11, "stf": 12, "evt": 13,

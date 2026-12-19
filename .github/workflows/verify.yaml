@@ -11,7 +11,8 @@ jobs:
       matrix:
         include:
           - {name: protocols, run: "py test/run.py"}
-          - {name: unit, run: "cd sw && py -m unittest tests.test_asm tests.test_model"}
+          - {name: unit, run: "cd sw && py -m unittest discover -s tests"}
+          - {name: blocks, run: "py test/run.py --blocks"}
           - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
           - {name: mutation, run: "py scripts/mutate.py -j 4"}
           - {name: formal, run: "bash scripts/formal.sh"}
@@ -22,7 +23,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: pip install -r test/requirements.txt
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install Python dependencies (uv.lock)
+        run: uv sync --frozen --group test --python "$(which python)"
+      - name: test/requirements.txt matches uv.lock
+        if: matrix.name == 'unit'
+        run: bash scripts/check_requirements.sh
       - name: Install OSS CAD Suite (Icarus, Yosys, SymbiYosys, solvers)
         run: |
           curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
