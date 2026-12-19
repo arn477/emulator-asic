@@ -11,3 +11,9 @@ xsim.dir/
 *.pb
 *.wdb
 .venv/
+tt/
+.venv-tt/
+runs/
+src/user_config.json
+src/config_merged.json
+.claude/
