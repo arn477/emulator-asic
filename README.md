@@ -192,22 +192,51 @@ Four unrelated protocols running at the same time on four lanes have not been te
 
 ## Repository map
 
+Folders are grouped by who they are for. `src/` and `test/` have the layout the Tiny Tapeout flow requires.
+
+**The product: what a user of the chip needs**
+
 | Path | Contents |
 |---|---|
-| `docs/ISA.md` | Normative architecture and instruction set. RTL, model, assembler and tests are written against it. |
-| `docs/ASM.md` | Assembler syntax, directives, timing checker, Python API |
-| `docs/DESIGN.md` | Architecture write-up and the reasoning behind it |
-| `docs/VERIFICATION.md` | Verification write-up, including what was not verified and how AI tools were used |
-| `docs/FLOORPLAN.md` | SRAM macro placement on the 8x4 tile |
-| `docs/info.md`, `info.yaml` | Tiny Tapeout datasheet source and project metadata |
-| `src/` | RTL: `isa.sv` (package), `lane.sv`, `sync_fifo.sv`, `lane_mem.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `config.json` (flow settings and macro placement) |
-| `sw/metronome/` | `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `isa.py`, `model.py` golden model, `randprog.py` random program generator |
-| `sw/tests/` | Unit tests of the assembler and the golden model |
-| `fw/` | Firmware, one `.asm` file per lane program |
-| `test/` | cocotb tests (`test_*.py`), shared harness `harness.py`, runner `run.py`, device models in `models/`, lockstep testbench in `lockstep/` |
-| `formal/` | SymbiYosys tasks, properties, `teeth.py` mutation check of the proofs |
-| `scripts/` | `lockstep.py`, `mutate.py`, `formal.sh`, `synth.sh`, `env.sh` |
-| `.github/workflows/` | Tiny Tapeout CI (`test`, `gds`, `docs`, `fpga`) and `verify` (the whole verification suite) |
+| `src/` | RTL: `isa.sv` (package), `lane.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
+| `sw/metronome/` | Toolchain (the `metronome` Python package): `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `model.py` golden model, `isa.py` encodings, `regs.py` host register map, `gen_docs.py` (generates the tables in `docs/ISA.md`) |
+| `fw/` | Example firmware, one `.asm` file per lane program |
+| `docs/` | `ISA.md` (normative spec), `ASM.md`, `DESIGN.md`, `FLOORPLAN.md`, `info.md` (TT datasheet) |
+
+**Verification: what shows it works** (write-up in `docs/VERIFICATION.md`, numbers in `docs/COVERAGE.md`)
+
+| Path | Contents |
+|---|---|
+| `sw/tests/` | Unit tests of the toolchain, plus `test_parity.py`, which checks that `isa.sv` and the RTL register decode match `isa.py` and `regs.py` |
+| `test/` | cocotb tests: `test_*.py` protocol and host tests against the independent device models in `models/`, shared `harness.py`, runner `run.py` (`--blocks`, `--gl`, `--smoke`). `Makefile`, `tb.v` and `requirements.txt` are the Tiny Tapeout contract. |
+| `test/blocks/` | Component tests: the lane on its own, compared with the golden model every cycle |
+| `test/lockstep/`, `scripts/lockstep.py` | Random programs run on the RTL and the golden model, compared cycle by cycle |
+| `formal/`, `scripts/formal.sh` | SymbiYosys proofs; `teeth.py` checks that the proofs catch injected bugs |
+| `scripts/mutate.py` | Mutation test of the simulation suite |
+| `scripts/coverage.py`, `test/coverage/` | Line, toggle and functional coverage |
+| `scripts/lint.sh`, `scripts/lint_waivers.vlt` | Verilator lint with commented waivers |
+| `scripts/randinit.py` | The cocotb and block tests on Verilator with random power-up values for every flop and memory, several seeds |
+| `scripts/structural_check.sh` (`.ys`, `.py`), `scripts/noreset_allowlist.txt` | Yosys structural checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from the allowlist |
+| `scripts/synth_gate.py`, `scripts/synth_baseline.json` | Fails CI if area, cell count or logic delay grows more than 3% over the baseline |
+
+**Build and implementation**
+
+| Path | Contents |
+|---|---|
+| `src/config.json`, `src/pdn_cfg.tcl`, `librelane_plugin_sram_pdn.py`, `odb_stripes.py`, `trim_sram_lef.py` | LibreLane flow settings, SRAM macro placement, the custom power-grid step and the `SramClassic` flow, which uses a trimmed SRAM LEF |
+| `scripts/harden_local.sh`, `scripts/pdn_check.tcl` | Local hardening with LibreLane in Docker: `pdn` (power-grid check in minutes), `place`, `full`, `resume` (see `docs/FLOORPLAN.md`) |
+| `scripts/synth.sh`, `scripts/abc.constr` | Synthesis estimate on the IHP cells (area, pre-layout delay) |
+| `scripts/filelist.py` | Prints the RTL file list from `info.yaml`; `--check` validates the subsets used elsewhere |
+| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado) |
+
+**Environment and CI**
+
+| Path | Contents |
+|---|---|
+| `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
+| `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus, cocotb, IHP cell views) |
+| `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
+| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`, `fpga`) and ours: `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
 
 ## Limits
 
