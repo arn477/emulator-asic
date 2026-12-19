@@ -215,12 +215,16 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `scripts/mutate.py` | Mutation test of the simulation suite |
 | `scripts/coverage.py`, `test/coverage/` | Line, toggle and functional coverage |
 | `scripts/lint.sh`, `scripts/lint_waivers.vlt` | Verilator lint with commented waivers |
+| `scripts/randinit.py` | The cocotb and block tests on Verilator with random power-up values for every flop and memory, several seeds |
+| `scripts/structural_check.sh` (`.ys`, `.py`), `scripts/noreset_allowlist.txt` | Yosys structural checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from the allowlist |
+| `scripts/synth_gate.py`, `scripts/synth_baseline.json` | Fails CI if area, cell count or logic delay grows more than 3% over the baseline |
 
 **Build and implementation**
 
 | Path | Contents |
 |---|---|
-| `src/config.json`, `src/pdn_cfg.tcl`, `librelane_plugin_sram_pdn.py`, `odb_stripes.py` | LibreLane flow settings, SRAM macro placement and the custom power-grid step |
+| `src/config.json`, `src/pdn_cfg.tcl`, `librelane_plugin_sram_pdn.py`, `odb_stripes.py`, `trim_sram_lef.py` | LibreLane flow settings, SRAM macro placement, the custom power-grid step and the `SramClassic` flow, which uses a trimmed SRAM LEF |
+| `scripts/harden_local.sh`, `scripts/pdn_check.tcl` | Local hardening with LibreLane in Docker: `pdn` (power-grid check in minutes), `place`, `full`, `resume` (see `docs/FLOORPLAN.md`) |
 | `scripts/synth.sh`, `scripts/abc.constr` | Synthesis estimate on the IHP cells (area, pre-layout delay) |
 | `scripts/filelist.py` | Prints the RTL file list from `info.yaml`; `--check` validates the subsets used elsewhere |
 | `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado) |
@@ -232,7 +236,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
 | `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus, cocotb, IHP cell views) |
 | `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
-| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`, `fpga`) and ours: `verify` (unit, protocols, blocks, lockstep, mutation, formal), `lint`, `coverage`, `gl_smoke` |
+| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`, `fpga`) and ours: `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
 
 ## Limits
 
