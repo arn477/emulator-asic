@@ -1,0 +1,15 @@
+# Flip-flops and memories that deliberately have no reset (module.signal), one per line, each with a justification.
+# scripts/structural_check.sh fails on any unreset flop/memory that is not listed here, and on a stale entry.
+# Memories are mapped to flip-flops before the check, so a register file with a reset loop is not listed.
+# Regenerate the raw list with: python3 scripts/structural_check.py build/structural --print-allowlist
+
+# Reset synchroniser itself: rst_n is asynchronous to clk, two flops make rst (rst_q[1]) clean and a known value
+# after two clocks with rst_n low, which is how every other flop is reset.
+tt_um_metronome.rst_q   # reset synchroniser: settles within 2 clk of rst_n low, cannot depend on rst
+
+# Selects between the two SRAM banks' read data. It is loaded on every memory access (en), and rdata is only
+# used after an access, so the random power-up value is never observed.
+lane_mem.bank_q   # SRAM bank select for the read mux: written by every access before rdata is used
+
+# FIFO storage array: an entry is only read after it was pushed (wptr/rptr/level are reset, empty gates reads).
+sync_fifo.mem   # FIFO storage, guarded by the reset level/wptr/rptr: entries are read only after being written

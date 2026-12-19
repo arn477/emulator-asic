@@ -1,0 +1,35 @@
+# Yosys front end of scripts/structural_check.sh: elaborate the RTL (file list from info.yaml), run `check -assert`
+# and write JSON netlists for scripts/structural_check.py into OUT: proc.json (right after proc, latch check),
+# hier.json (per RTL module, flip-flops inferred, memories mapped to flops) and flat.json (flattened).
+# Variables: SRC (source files), OUT (directory).
+read_verilog -sv -defer {SRC}
+hierarchy -check -top tt_um_metronome
+proc
+# latches are looked for right after proc, before opt_clean can drop an unused one
+write_json {OUT}/proc.json
+# multiple drivers, combinational loops (within each module), undriven used wires
+check -assert
+opt_clean
+opt -fast
+opt_dff -sat
+# memories become flip-flops, so that a memory cleared by a reset loop (lane.sv regs) shows up with its reset
+# and a plain storage array (sync_fifo mem) shows up without one
+memory -nordff
+memory_map
+opt -full
+opt_dff -sat
+opt -full
+write_json {OUT}/hier.json
+flatten
+proc
+opt_clean
+opt -fast
+opt_dff -sat
+memory -nordff
+memory_map
+opt -full
+opt_dff -sat
+opt -full
+# the same over the whole design: loops and double drivers that only exist across module boundaries
+check -assert
+write_json {OUT}/flat.json
