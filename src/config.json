@@ -35,7 +35,7 @@
 
   "//": "Insert the Project.ExtendPowerStripes step (librelane_plugin_sram_pdn.py) after the PDN generator.",
   "meta": {
-    "flow": "Classic",
+    "flow": "SramClassic",
     "substituting_steps": { "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes" }
   },
 
