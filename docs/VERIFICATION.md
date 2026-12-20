@@ -239,7 +239,7 @@ largest of these and the most likely to share a misreading with the firmware.
 `test/run.py --gl netlist.v` builds the same tests on a gate-level netlist plus the IHP cell models in `tools/ihp/`. The
 tests that run on gates are listed once, in `test/gl_tests.txt`: all ten `test_host` tests and at least one test of every
 protocol family (UART TX and RX, SPI, I2C, USB, CAN, Ethernet TX and RX, JTAG/SWD, PS/2, WS2812, the UART bridge and the
-published CRC/frame vectors), 32 in all. Both gate-level runs read that file (`test/gl_support.py`): `py test/run.py --smoke`
+published CRC/frame vectors, and one test with four protocols at once), 33 in all. Both gate-level runs read that file (`test/gl_support.py`): `py test/run.py --smoke`
 and, with `GATES=yes`, `test/Makefile`. The RTL run of `make` (the Tiny Tapeout `test` job) still runs `test_host`. A name in the list that matches no test would be
 dropped silently by cocotb, so `gl_support.py check` fails on it (called by the Makefile before simulating, and by `gl_smoke`), and
 `--smoke` fails if a listed test did not run. The `gds` workflow also starts when `gl_tests.txt` or `gl_support.py` change, but not
@@ -247,11 +247,11 @@ for `test_*.py` edits (a 45-minute hardening run each).
 
 - **Synthesized netlist, before layout** (`.github/workflows/gl_smoke.yaml`): `scripts/synth.sh` writes
   `build/syn/slow_1p08V_125C/netlist.v`, then `py test/run.py --smoke --gl <netlist>` runs the list with one process per
-  module (32 of 32 pass in 358 s on 18 cores; the slowest module, `test_ethernet`, needs about 6 minutes of CPU, so a 4-core CI runner takes longer). This is a zero-delay simulation.
+  module (33 of 33 pass in 269 s on 18 cores, with other jobs running on the same host; before the concurrent test was added, 32 of 32 passed in 358 s on an idle host; the slowest module, `test_ethernet`, needs about 6 minutes of CPU, so a 4-core CI runner takes longer). This is a zero-delay simulation.
 - **Post-layout netlist** (job `gl_test` in `.github/workflows/gds.yaml`): the Tiny Tapeout flow copies the netlist after
-  place and route to `test/gate_level_netlist.v` and runs `GATES=yes make`, one simulation that runs the 32 tests in
+  place and route to `test/gate_level_netlist.v` and runs `GATES=yes make`, one simulation that runs the 33 tests in
   sequence. Checked locally on the netlist of the `tt_submission` artifact of gds run 50563759669 (main, PR #7), with the
-  PDK cell models of the container: 32 of 32 pass in 872 s (about 15 minutes).
+  PDK cell models of the container: 32 of 32 passed in 872 s (about 15 minutes), measured before the 33rd test (the concurrent one) was added; that test was not run on the post-layout netlist locally, only pre-layout (72 s in a 4-test parallel run), so the post-layout `gl_test` time grows by about that much.
 
 The whole suite as it was then (82 tests; it has 111 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
 failed. The cause was in the test, not the netlist: it watches the two Ethernet TX pins and measured gaps from every
@@ -268,7 +268,7 @@ both) when `iverilog` is older than 13. The Tiny Tapeout `gl_test` action instal
 release, built from upstream tag `v13_0`), uses the unmodified model of PDK version `e73adb40`, whose stdcell Verilog file is byte-identical to
 the container's `b1dafc43`, and passes without a shim. Icarus 13.0 built from upstream `v13_0` drives the nets: with it,
 `GATES=yes make` on the unmodified PDK model and the post-layout netlist of gds run 50563759669 prints no "will not be
-driven" warning and runs without the shim: all 32 tests pass in 1096 s (arm64 container with Icarus 13.0 `v13_0`, cocotb 2.1.0). The shim is not used there because it would add a
+driven" warning and runs without the shim: all 32 tests passed in 1096 s (before the 33rd test; arm64 container with Icarus 13.0 `v13_0`, cocotb 2.1.0). The shim is not used there because it would add a
 second driver.
 
 ### 7. Synthesis estimate
