@@ -53,6 +53,9 @@ jobs:
 
   viewer:
     needs: gds
+    # Deploys the 3D GDS viewer to GitHub Pages. Pages deployments are only allowed from the default branch, and
+    # Pages must be enabled in the repo settings (Source: GitHub Actions).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       pages: write # to deploy to Pages
