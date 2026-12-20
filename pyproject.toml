@@ -9,6 +9,9 @@ dependencies = []  # sw/metronome is stdlib-only
 # Everything the cocotb testbenches, scripts/*.py and fpga/basys3/sim.py import. test/requirements.txt is
 # generated from this group (scripts/check_requirements.sh), because the Tiny Tapeout test jobs install from it.
 test = ["cocotb>=2.0.1", "pytest>=8.4"]
+# Third-party CRC implementation used only by scripts/sigrok_check.py (CAN CRC-15 of sigrok-decoded frames); not needed
+# by the Tiny Tapeout jobs, so it is a separate group and test/requirements.txt does not list it.
+xcheck = ["crccheck>=1.3"]
 
 [build-system]
 requires = ["hatchling"]
@@ -18,4 +21,4 @@ build-backend = "hatchling.build"
 packages = ["sw/metronome"]
 
 [tool.uv]
-default-groups = ["test"]
+default-groups = ["test", "xcheck"]

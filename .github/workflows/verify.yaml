@@ -1,6 +1,7 @@
 # Everything the Tiny Tapeout `test` job does not run: all protocol tests, the assembler and model unit tests,
 # the random lockstep, the mutation test, the formal proofs, the random power-up runs (scripts/randinit.py) and the
-# Yosys structural checks (scripts/structural_check.sh).
+# Yosys structural checks (scripts/structural_check.sh) and the sigrok cross-check (scripts/sigrok_check.py: sigrok's
+# own protocol decoders on the chip's pins).
 name: verify
 on: [push, workflow_dispatch]
 jobs:
@@ -13,6 +14,7 @@ jobs:
         include:
           - {name: protocols, run: "py test/run.py"}
           - {name: unit, run: "cd sw && py -m unittest discover -s tests"}
+          - {name: sigrok, run: "py scripts/sigrok_check.py"}
           - {name: models, run: "py test/models/selftest_serial.py && py test/models/selftest_usb_eth.py"}
           - {name: blocks, run: "py test/run.py --blocks"}
           - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
@@ -35,6 +37,9 @@ jobs:
       - name: test/requirements.txt matches uv.lock
         if: matrix.name == 'unit'
         run: bash scripts/check_requirements.sh
+      - name: Install sigrok-cli (independent protocol decoders)
+        if: matrix.name == 'sigrok'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends sigrok-cli
       - name: Install OSS CAD Suite (Icarus, Yosys, SymbiYosys, solvers)
         run: |
           curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz

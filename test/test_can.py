@@ -53,7 +53,10 @@ def rnd_frame(rng, kind=None):
     n = rng.randrange(0, 9)
     kind = kind or rng.choice(["rand", "zero", "ones", "alt"])
     data = bytes({"rand": rng.randrange(256), "zero": 0, "ones": 255, "alt": 0x55}[kind] for _ in range(n))
-    cid = {"rand": rng.randrange(2048), "zero": 0, "ones": 0x7FF, "alt": 0x555}[kind]
+    # CAN 2.0 forbids identifiers whose 7 most significant bits are all recessive (0x7F0..0x7FF), so random IDs stay below
+    # 0x7F0 and the "ones" case is 0x7EF = 111 1110 1111: SOF + six 1s forces a stuff bit after the fifth, and the
+    # last four 1s plus the 0xFF data bytes keep the long recessive runs.
+    cid = {"rand": rng.randrange(0x7F0), "zero": 0, "ones": 0x7EF, "alt": 0x555}[kind]
     return cid, data
 
 
@@ -63,7 +66,7 @@ async def rx_frames(dut, baud, ppm, n, seed):
     stuffed = 0
     for i in range(n):
         if i % 5 == 4:
-            cid, data = rng.randrange(1 << 29), bytes(rng.randrange(256) for _ in range(rng.randrange(9)))
+            cid, data = rng.randrange(0x7F0) << 18 | rng.randrange(1 << 18), bytes(rng.randrange(256) for _ in range(rng.randrange(9)))
             ack = await node.send(cid, data, ext=True)
             exp = ext_rec(cid, data)
         else:
