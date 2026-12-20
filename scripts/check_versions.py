@@ -87,7 +87,15 @@ def code_lines(path):
 
 INSTALL = re.compile(r"\b(apt(-get)?|dpkg|pip3?|uv\s+pip|dnf|yum|brew|nix-env|conda)\b.*\binstall\b")
 # A job that does any of this needs cocotb or Icarus, hence the pinned standalone iverilog.
-NEEDS_IVERILOG = re.compile(r"\b(iverilog|vvp|cocotb)\b|uv sync|pip install -r test/requirements|test/run\.py|\bmake\b")
+# Why each alternative means "this job simulates with Icarus":
+#   iverilog | vvp | cocotb       the tools themselves (cocotb drives Icarus through vvp)
+#   uv sync | pip install -r test/requirements.txt   installs cocotb for the test suite; no job installs it to not simulate
+#   test/run.py                  the runner for all cocotb tests (also used as `py test/run.py`)
+#   cd test && make | make -C test   test/Makefile is the cocotb Makefile; a bare `make` elsewhere (docs, echo, a step
+#                                name) is not a simulation, so it is not matched
+NEEDS_IVERILOG = re.compile(
+    r"\b(iverilog|vvp|cocotb)\b|uv sync|pip install -r test/requirements|test/run\.py"
+    r"|\bcd\s+\.?/?test\b[^\n]*\bmake\b|\bmake\b(\s+-\S+)*\s+-C\s+\.?/?test\b")
 
 
 def scan_text(rel, text, v):
@@ -128,10 +136,9 @@ def scan_text(rel, text, v):
         m = re.search(r"\b(tools-ref|librelane-version):\s*(\S+)", line)
         if m and not m.group(2).startswith("${{"):
             bad(n, f"{m.group(1)} must come from versions.env")
-        m = re.search(r"^\s*version:\s*['\"]?(\d+(?:\.\d+)*)", line)
-        if m and m.group(1) != v.get("UV_VERSION"):
-            bad(n, f"version {m.group(1)} differs from UV_VERSION={v.get('UV_VERSION')}")
-    # Positive rules, per setup-uv step and per job.
+    # Positive rules, per setup-uv step (its `version:` must be the env pin; other actions' `version:` keys are theirs)
+    # and per job. Like the download and pin rules above, they cover only the tools versions.env owns; git clone,
+    # gh release download, pip == pins and docker tags are out of scope.
     for m in re.finditer(r"astral-sh/setup-uv@[^\n]*\n((?:[ \t]+[^\n]*\n?)*)", text):
         step = m.group(1).split("\n      - ")[0]
         if not re.search(r"version:\s*\$\{\{\s*env\.UV_VERSION\s*\}\}", step):

@@ -56,7 +56,7 @@ class Scan(unittest.TestCase):
         self.assertCaught(GOOD + "      - run: sudo apt install -y make iverilog gtkwave\n", "iverilog installed")
 
     def test_uv_two_part_version(self):
-        self.assertCaught(GOOD.replace("${{ env.UV_VERSION }}", '"0.9"'), "differs from UV_VERSION")
+        self.assertCaught(GOOD.replace("${{ env.UV_VERSION }}", '"0.9"'), "setup-uv without")
 
     def test_uv_without_version(self):
         self.assertCaught(GOOD.replace("          version: ${{ env.UV_VERSION }}\n", "          enable-cache: true\n"), "setup-uv without")
@@ -76,6 +76,18 @@ class Scan(unittest.TestCase):
 
     def test_simulating_job_needs_setup_iverilog(self):
         self.assertCaught(GOOD.replace("      - uses: ./.github/actions/setup-iverilog\n", ""), "without ./.github/actions/setup-iverilog")
+
+    def test_version_key_of_other_actions_is_not_ours(self):
+        self.assertEqual(scan(GOOD + "      - uses: some/action@v1\n        with:\n          version: 3\n"), [])
+
+    def test_make_in_test_dir_is_a_simulation(self):
+        t = GOOD.replace("      - uses: ./.github/actions/setup-iverilog\n", "").replace("uv sync --frozen", "cd test && make")
+        self.assertCaught(t, "without ./.github/actions/setup-iverilog")
+        self.assertCaught(t.replace("cd test && make", "make -C test"), "without ./.github/actions/setup-iverilog")
+
+    def test_unrelated_make_is_not(self):
+        t = "jobs:\n  d:\n    steps:\n      - name: make docs\n        run: make html && echo make\n"
+        self.assertEqual(scan(t), [])
 
     def test_non_simulating_job_does_not(self):
         text = "jobs:\n  lint:\n    steps:\n      - run: echo hi\n"
