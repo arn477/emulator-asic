@@ -19,6 +19,7 @@ module lane_bitio (
     input  wire         ms_pull,
     input  wire         ms_push,
     input  wire         ms_ctl,
+    input  wire         sh_extra,   // width field is SW_EXTRA (bit stuffing): decoded once in lane.sv
     input  wire         auto_pull,
     input  wire  [3:0]  ir_lo,      // ir[3:0]: width (1:0), slot (3:2), special register (3:0)
     input  wire  [8:5]  ir_hi,      // ir[8:5]: code (6:5), run-length enable (7), CRC enable (8), CTL clear/init (5, 6)
@@ -48,13 +49,11 @@ module lane_bitio (
     logic [1:0] sw;
     logic [1:0] slot;
     logic [1:0] code;
-    logic       sh_extra;
     logic       sh_wide;
     logic [3:0] sh_n;
     assign sw       = ir_lo[1:0];
     assign slot     = ir_lo[3:2];
     assign code     = ir_hi[6:5];
-    assign sh_extra = (sw == isa::SW_EXTRA);
     assign sh_wide  = (sw == isa::SW_2) || (sw == isa::SW_4);
     assign sh_n     = (sw == isa::SW_2) ? 4'd2 : (sw == isa::SW_4) ? 4'd4 : 4'd1;
 

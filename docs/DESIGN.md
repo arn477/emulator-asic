@@ -25,7 +25,7 @@ to meet it.
 
 Four identical lanes plus shared plumbing (`src/metronome_core.sv`):
 
-- **Lane** (`src/lane.sv` and the three modules it instantiates, about 760 non-blank lines in four files): a 16-bit CPU with 8 registers, a 9-bit program counter and a 512 x 16 memory shared
+- **Lane** (`src/lane.sv` and the three modules it instantiates, 790 non-blank lines in four files): a 16-bit CPU with 8 registers, a 9-bit program counter and a 512 x 16 memory shared
   between program and data. Around the CPU: an 8-bit output shift register (`osr`) and input shift register (`isr`), a CRC
   unit with a 32-bit register and a programmable 32-bit reflected polynomial, a 3-bit run-length counter, a tick timer, a
   free-running cycle counter (`now`), and 5 output slots (D0..D3 and CK) each with a value and an output enable.
@@ -161,11 +161,12 @@ All state a host needs is behind an 8-bit register map (ISA.md section 7). The d
 **Pre-layout synthesis** (`scripts/synth.sh`: yosys + ABC on the IHP SG13CMOS5L library; recorded in
 `scripts/synth_baseline.json`, guarded by the CI job `synth_gate`):
 
-- Slow corner (1.08 V, 125 C), ABC target 9000 ps: ABC reports a logic delay of 7262.9 ps. No wire load, no SRAM timing: not an
+- Slow corner (1.08 V, 125 C), ABC target 9000 ps: ABC reports a logic delay of 7150.5 ps. No wire load, no SRAM timing: not an
   STA result.
-- Standard-cell area 286868 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19364 cells. (Splitting
-  `lane.sv` into four modules left the flip-flops and the word-level netlist unchanged; ABC mapped the flattened result 0.4 % smaller
-  in area, 1.6 % in cells and 3.1 % in delay than before: 287920 um2, 19683 cells, 7497.7 ps.)
+- Standard-cell area 286780 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19548 cells. (Splitting
+  `lane.sv` into four modules left the flip-flops unchanged; ABC mapped the flattened result 0.4 % smaller in area, 0.7 % in cells
+  and 4.6 % in delay than before: 287920 um2, 19683 cells, 7497.7 ps. Part of that is `lane_bitio` taking `sh_extra` from `lane`
+  instead of decoding it again.)
 
 **Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50638079578 of PR #17 (`pd-review-fixes`); its `GDS_logs` artifact
 holds `runs/wokwi/final/metrics.json`). Jobs `gds`, `precheck` (full KLayout DRC), `gl_test` and `pd_gate` pass.
@@ -210,8 +211,8 @@ Worst-case figures per corner, with the figures of the previous signoff run (505
   clean or `DRT_ANTENNA_REPAIR_ITERS` rounds have run (LibreLane's default is 3; `src/config.json` sets 8). Rounds run only while
   violations remain, so a design that converges early is unaffected. The first run of the split `lane.sv` went 43 -> 3 -> 1 violating
   nets and stopped at the default with one net left (`antenna__violating__nets` 1, Metal2 cumulative area ratio 243.7 against 200
-  on a flop D pin); main's run had converged after one round (43 -> 0). The cap is not a tuning for one net: the repair itself was
-  converging.
+  on a flop D pin); main's run had converged after one round (43 -> 0). With 8 rounds the split went 43 -> 3 -> 1 -> 1 -> 0
+  violating nets: four rounds of repair, then a clean final check.
 - **Ordering risk.** The reserve buffers are placed before detailed routing, and the detailed router (and, before it, `RepairAntennas`) may
   add diodes and wire afterwards. Nothing re-repairs after that. The guards are the checks on the final layout, all gated by `pd_gate`:
   the post-route STA fanout, slew and cap counts per corner, `antenna__violating__nets`, `antenna__violating__pins` and

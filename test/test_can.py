@@ -81,6 +81,7 @@ async def rx_frames(dut, baud, ppm, n, seed):
         stuffed += len(wire_bits(bits)) - len(bits) - 10
     dut._log.info("rx %d frames at %d baud ppm %d, %d stuff bits" % (n, baud, ppm, stuffed))
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -114,6 +115,7 @@ async def tx_frames(dut, baud, ppm, n, seed):
         assert f.acked
         assert await record(c) == [0x10]
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -177,6 +179,7 @@ async def back_to_back(dut, baud, ppm=0, ndata=6, gap_bits=(-0.1, 0.55), gap_us=
         us = extra * 1e6 / baud
         assert gap_us[0] <= us <= gap_us[1], f"gap {us:.1f} us outside {gap_us}"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -260,6 +263,7 @@ async def test_tx_no_ack(dut):
     f = await task
     assert f.id == 0x123 and not f.acked
     assert await record(c) == [0x11]
+    await c.check_ran_lanes_known()
 
 
 def decode_chip_frame(node):
@@ -306,6 +310,7 @@ async def arb(dut, model_id, chip_id, seed, baud=500000):
     assert res[0] is True
     assert await record(c) == std_rec(0x300, b"\x01")
     node.snap = snap[0]
+    await c.check_ran_lanes_known()
     return c, node, res[1], md, cd
 
 
@@ -370,6 +375,7 @@ async def test_crc_error(dut):
     # the node recovers and receives a good frame afterwards
     assert await node.send(0x2A5, b"\x01") is True
     assert await record(c) == std_rec(0x2A5, b"\x01")
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -387,3 +393,4 @@ async def test_form_and_stuff_error(dut):
     assert rec == [0x32], rec
     assert await node.send(0x10, b"\x77") is True
     assert await record(c) == std_rec(0x10, b"\x77")
+    await c.check_ran_lanes_known()

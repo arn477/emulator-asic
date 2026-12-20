@@ -186,7 +186,7 @@ module lane (
     lane_bitio u_bitio (
         .clk(clk), .rst(rst), .issue(issue),
         .is_out(is_out), .is_in(is_in), .is_mts(is_mts),
-        .ms_pull(ms_pull), .ms_push(ms_push), .ms_ctl(ms_ctl), .auto_pull(auto_pull),
+        .ms_pull(ms_pull), .ms_push(ms_push), .ms_ctl(ms_ctl), .sh_extra(sh_extra), .auto_pull(auto_pull),
         .ir_lo(ir[3:0]), .ir_hi(ir[8:5]), .in(in), .out_cur(out[{1'b0, slot}]),
         .m_msb(m_msb), .m_same(m_same), .poly(poly), .ra(ra), .tx_head(tx_head),
         .osr(osr), .ocnt(ocnt), .otag(otag), .isr(isr), .icnt(icnt),

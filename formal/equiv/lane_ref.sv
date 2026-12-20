@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // FROZEN REFERENCE for formal/equiv: src/lane.sv exactly as of main c0dba26 (before the split into lane_alu,
 // lane_timer, lane_bitio), with only the module renamed lane -> lane_ref. Do not edit, do not simulate or synthesise
-// it as part of the chip. See formal/equiv/README in formal/README.md.
+// it as part of the chip. See formal/README.md and docs/VERIFICATION.md section 4.1.
 `default_nettype none
 
 /*

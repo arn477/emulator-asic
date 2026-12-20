@@ -42,6 +42,7 @@ async def test_ps2_receive(dut):
     await task
     assert got == [(0, b) for b in data], got
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -56,6 +57,7 @@ async def test_ps2_send_command(dut):
     assert got == [(1, 0x00), (0, 0xFA), (0, 0xAA)], got  # 0x00 tagged = sent and acknowledged
     assert dev.commands == [0xFF]
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # =============================================================== 1-Wire
@@ -87,6 +89,7 @@ async def test_onewire_rom_read(dut):
     assert crc8_maxim(data[:7]) == data[7]
     assert dev.core.log[0] == ("rom", 0x33), dev.core.log
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # =============================================================== WS2812
@@ -111,3 +114,4 @@ async def test_ws2812(dut):
     per = [(b - a) / 1000 for a, b in zip(rises, rises[1:]) if (b - a) < 3000e3]
     assert all(abs(p - 1250) < 1.5 for p in per if p < 2000), sorted(set(round(p) for p in per))[:5]
     await c.check_no_late()
+    await c.check_ran_lanes_known()

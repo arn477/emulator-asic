@@ -115,6 +115,7 @@ class VcdRecorder:
 class Chip:
     def __init__(self, dut):
         self.dut = dut
+        self._ran = set()  # lanes the test has started (check_ran_lanes_known)
         self.spi_div = 10  # SCK = clk / spi_div (must be >= 8)
         self.cs_gap = 4  # idle clocks after CS_n goes high
         self._spi = {"sck": 0, "mosi": 0, "csn": 1}
@@ -339,6 +340,7 @@ class Chip:
         await self.write(R_RUN, (cur | m) if on else (cur & ~m))
 
     async def run(self, *lanes):
+        self._ran.update(lanes)
         await self._set_run(lanes, True)
 
     async def stop(self, *lanes):
@@ -516,6 +518,11 @@ class Chip:
     async def check_lane_state_known(self, lane):
         bad = self.lane_unknown_regs(lane)
         assert not bad, f"lane {lane} holds X/Z in {bad}: its firmware used RAM it never wrote"
+
+    async def check_ran_lanes_known(self):
+        """check_lane_state_known for every lane the test started: no lane may end a test holding X/Z."""
+        for lane in sorted(self._ran):
+            await self.check_lane_state_known(lane)
 
     async def check_no_late(self):
         f = await self.read1(R_FAULT)

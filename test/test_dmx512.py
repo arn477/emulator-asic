@@ -77,6 +77,7 @@ async def test_dmx_packets(dut):
         off = (t - t0) % CYCLE_GRID_PS
         assert min(off, CYCLE_GRID_PS - off) < 50_000, f"edge {off / 1000:.1f} ns off the 240-cycle grid"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -100,6 +101,7 @@ async def test_dmx_long_packet(dut):
         assert min(off, CYCLE_GRID_PS - off) < 50_000, f"edge {(t - t0) / 1000:.1f} ns after the break is {off / 1000:.1f} ns off the grid"
     assert not check_packet_timing(pk), check_packet_timing(pk)
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -121,6 +123,7 @@ async def test_dmx_slow_host(dut):
     errs = check_packet_timing(pk)
     assert not errs, errs
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 def tick_build(baud, minpkt_us=20):
@@ -173,3 +176,4 @@ async def test_dmx_late_threshold(dut):
         fault = await c.read1(R_FAULT)
         dut._log.info("%s: FAULT 0x%02X", name, fault)
         assert bool(fault & 1) == late, f"{name}: FAULT 0x{fault:02X}, LATE must be {'set' if late else 'clear'}"
+    await c.check_ran_lanes_known()

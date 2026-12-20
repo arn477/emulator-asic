@@ -5,7 +5,7 @@ All numbers come from `scripts/coverage.py` (one command, about 4 minutes on an 
 CI runs it in `.github/workflows/coverage.yaml` (the coverage values are informational and uploaded as an artifact; the
 job fails if any lockstep seed or cocotb test fails).
 The figures below are from one run of `scripts/coverage.py` with the CI parameters (64 seeds x 8000 cycles, plus the whole
-cocotb protocol suite: 101 tests in 12 modules on both simulators, all passing and every lockstep seed matching the model) on
+cocotb protocol suite: 102 tests in 12 modules on both simulators, all passing and every lockstep seed matching the model) on
 the branch that split `lane.sv` into four modules (`lane-split`, base commit c0dba26 of `main`). They are a snapshot of
 that commit's suite, not a gate: re-run the script to refresh them whenever the tests or the RTL change.
 

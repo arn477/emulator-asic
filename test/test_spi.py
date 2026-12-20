@@ -89,6 +89,7 @@ async def test_ctrl_modes(dut):
     c.spi_div = 8
     for mode in range(4):
         await ctrl_generic(c, mode, 1_000_000, 12, 10 + mode, frames=2 if mode == 0 else 1)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -102,6 +103,7 @@ async def test_ctrl_rates(dut):
             tgt = await ctrl_generic(c, mode, hz, 4, 30 + mode)
             dut._log.info(f"mode {mode} {hz/1e6:.2f} MHz ok: min SCK period {tgt.min_period_ns:.1f} ns, "
                           f"high {tgt.min_high_ns:.1f} low {tgt.min_low_ns:.1f}")
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ chip as controller of a flash
@@ -140,6 +142,7 @@ async def test_flash_jedec_read(dut):
         assert (0x03, addr) in fl.core.log
         fl._task.cancel()
         await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ quad read
@@ -165,6 +168,7 @@ async def test_qspi_read(dut):
     await qspi_read(c, 4_000_000, 0x10, 20)
     await qspi_read(c, 15_000_000, 0xF0, 16)     # half period 2 cycles; wraps around the 256 byte flash
     await qspi_read(c, 1_000_000, 0x00, 0)       # COUNT 0 = 256 bytes
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ chip as target
@@ -200,6 +204,7 @@ async def test_target(dut):
         await target_case(c, hz, 6, 50, cs_setup_ns=200)
     await target_case(c, 1_000_000, 6, 51, queued=3)       # 0xFF filler when the TX FIFO runs dry
     await target_case(c, 1_000_000, 6, 52, queued=0)
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ chip as controller and target
@@ -248,6 +253,7 @@ async def test_ctrl_to_target(dut):
     c.spi_div = 8
     for hz in (1_000_000, 2_500_000):      # lane to lane the delays of both lanes add up: 5 MHz is too fast
         await lane_to_lane(c, hz, 6, 7)
+    await c.check_ran_lanes_known()
 
 
 # spi_target.asm (header, "CS setup") needs CS_n low 10 cycles before the master's first MISO sample; spi_ctrl.asm
@@ -275,6 +281,7 @@ async def test_ctrl_cs_setup_lower_bound(dut):
             continue
         raise AssertionError(f"CS_SETUP={cs} (below the minimum {CS_SETUP_MIN}) still transferred: "
                              f"fw/spi_target.asm's 10-cycle CS setup no longer binds, update the header and this test")
+    await c.check_ran_lanes_known()
 
 
 
@@ -296,6 +303,7 @@ async def test_target_6mhz_fails(dut):
     c.spi_div = 8
     why = await must_fail(target_case(c, 6_000_000, 8, 60, cs_setup_ns=200), "spi_target at 6 MHz SCK")
     dut._log.info("spi_target at 6 MHz fails as documented: %s", why)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -305,3 +313,4 @@ async def test_lane_to_lane_5mhz_fails(dut):
     c.spi_div = 8
     why = await must_fail(lane_to_lane(c, 5_000_000, 6, 7), "spi_ctrl to spi_target at 5 MHz SCK")
     dut._log.info("lane to lane at 5 MHz fails as documented: %s", why)
+    await c.check_ran_lanes_known()

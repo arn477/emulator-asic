@@ -52,6 +52,7 @@ async def bridge(dut, baud, sck_hz, n, seed):
                   % (baud, sck_hz, n, min(lat), max(lat), min(lat) / CYC_NS, max(lat) / CYC_NS))
     assert max(lat) < 12 * CYC_NS, "bridge latency should be a handful of cycles"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
     return lat
 
 
@@ -100,6 +101,7 @@ async def trigger(dut, delay, width, baud, n, seed):
     assert all(abs(w - width * CYC_NS) < 0.05 for w in wid), f"pulse width must be exactly {width} cycles: {wid}"
     assert jitter <= 2 * CYC_NS, f"trigger-to-pulse jitter {jitter} ns"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
     return sum(lat) / len(lat)
 
 

@@ -31,6 +31,7 @@ async def test_eth_rx_captured_frame(dut):
     await tx.send(bytes(bad), fcs=False)
     status, got = await te.rx_frame(c)
     assert status & 1 == 0, f"corrupted FCS accepted (status {status:#x})"
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -44,6 +45,7 @@ async def test_eth_tx_captured_frame(dut):
     assert rx.last_frame_with_fcs == pv.ETH_FRAME_WITH_FCS, "bytes on the wire differ from the capture"
     assert rx.last_frame_with_fcs[-4:] == pv.ETH_FCS_BYTES
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -67,3 +69,4 @@ async def test_usb_published_data_packets(dut):
         await tu.tx_payload_bits(h, bad)
         await tu.silent(h, f"{name} with a bit error")
     await c.check_no_late()
+    await c.check_ran_lanes_known()
