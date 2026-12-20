@@ -206,6 +206,30 @@ async def test_in_apush_stalls_on_full_rx_but_drop_does_not(dut):
 
 
 @cocotb.test()
+async def test_in_without_apush_never_stalls_on_full_rx(dut):
+    """With APUSH off an IN that fills the ISR does not touch the RX FIFO, so a full RX must not stall it: the lane
+    runs on, nothing is pushed, and the ISR keeps the byte for MFS. (Pins the `m_apush` term of the IN stall: a lane
+    that stalled on rx_full whatever the mode would hang here.)"""
+    e = LaneEnv(dut)
+    await e.start()
+    for wide, n in (("in i0", 8), ("in4", 2)):   # 8 single-bit INs, then 2 four-bit INs: icnt reaches 8 either way
+        ins = "\n".join(f"i{k}: {wide}" for k in range(n))
+        await e.load(f"""
+            ldi r6, 0                ; APUSH off
+            mts mode, r6
+            {ins}
+            mfs r1, isr
+            halt
+        """)
+        e.force_rx_full = True
+        await e.run_to_halt(100, ins=0xF)
+        assert e.ln.icnt == 0, "the 8th bit must complete the byte"
+        assert e.reg(1) == 0xFF, f"ISR {e.reg(1):#04x}"
+        assert e.ln.rx == [] and not any(t["push"] for t in e.trace), "APUSH off: nothing is pushed"
+        assert e.ln.pc > e.label(f"i{n - 1}"), "the lane stalled on a full RX FIFO with APUSH off"
+
+
+@cocotb.test()
 async def test_in4_apush_stall_threshold(dut):
     """IN4 stalls only when icnt + 4 >= 8 and RX is full."""
     e = LaneEnv(dut)

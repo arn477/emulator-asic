@@ -2,8 +2,8 @@
 
 This document says what was checked, how, and what was not. Every number below comes from a file in this repository or
 from a CI run, and is paired with the command or CI job that reproduces it. Unless stated otherwise the CI figures are
-from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synth_gate` on commit `e64efc1` of `main`
-(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50638079578 (PR #17).
+from the runs of the workflows `verify` (run 50652612141), `gl_smoke`, `lint` and `synth_gate` on commit `843b17c` of the
+branch `review-backlog` (PR #19; `gh run list --repo arn477/emulator-asic --branch review-backlog`); the post-layout figures are from `gds` run 50638079578 (PR #17).
 
 ## How AI tools were used
 
@@ -17,8 +17,8 @@ from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synt
   decode, "independent of the RTL's own decode". The device models in `test/models/` were required (`test/README.md`)
   not to import anything from `sw/` or read the ISA. I could not verify these statements independently; they are what
   the files and the task descriptions say.
-- **The weak point of that separation:** all of the authors are instances of the same AI model family, working from the
-  same specification, so a misreading of the specification that the model makes consistently would appear in the RTL,
+- **The weak point of that separation:** the RTL, the model, the properties and the tests were all written by instances of the same AI
+  model family (Claude), working from the same specification, so a misreading of the specification that the model makes consistently would appear in the RTL,
   the model and the properties alike. Where the specification was ambiguous, the model marks it with `# AMBIGUITY`
   (2 occurrences in `sw/metronome/model.py`; the second is a decision about a lane linked to another lane ignoring host
   pushes). ISA.md was the reference: if a check failed it was a disagreement to be resolved against the document, but
@@ -29,7 +29,7 @@ from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synt
 
 After the first version existed, the work continued in one Claude Code session directed by Surya Vasudev. Claude Code
 (Claude Opus) planned the work, briefed Claude Sonnet subagents, checked their results, and opened the pull requests.
-Each pull request (#1 to #10) was merged only after the authors approved it.
+Each pull request (#1 to #18) was merged only after the authors approved it.
 
 - **Audit.** Five Sonnet subagents audited the repository independently and in parallel: the RTL, the Tiny Tapeout flow
   and submission, the toolchain, the verification, and the firmware and write-up. Their findings set the work list.
@@ -39,7 +39,7 @@ Each pull request (#1 to #10) was merged only after the authors approved it.
     parity test against the RTL
   - verification: Verilator lint, line, toggle and functional coverage, lane block tests, a gate-level smoke list (and
     the Icarus `delayed_*` net workaround it needed), random power-up runs, Yosys structural checks, a synthesis
-    regression gate, FPGA synthesis in CI
+    regression gate, a Basys 3 fit and pin-map check in CI (no timing)
   - physical implementation: diagnosing the first place-and-route failures, the SRAM power-grid fix (the LEF trim and
     flow adapted from kdp1965/ihp-um-janestreet-prism, which documents the same problem), a local hardening script, and
     timing closure at 60 MHz through flow settings
@@ -74,14 +74,14 @@ the statement "no human review is claimed" above and below is no longer true.
 | Specification | `docs/ISA.md` | Normative. Everything else is measured against it. |
 | Assembler, model, ISA parity | `cd sw && python3 -m unittest discover -s tests` (CI: `verify`, entry `unit`) | 187 tests: 58 assembler and timing checker, 99 golden model (hand-derived values), 6 against published CRC vectors, 3 soundness tests of the timing checker (random programs plus deterministic wait.t shapes), 7 byte-spacing sweeps of the CAN prefetch (`test_can_fetch.py`), 14 parity tests that `isa.sv` and the RTL register decode match `isa.py` and `regs.py`; the same run checks that the generated tables in `docs/ISA.md` are current. |
 | RTL against model | Random lockstep, `scripts/lockstep.py` | Whole-state comparison of 4 lanes every cycle |
-| The lockstep check itself | Mutation test, `scripts/mutate.py` | 39 planted RTL bugs, each must be detected |
+| The lockstep check itself | Mutation test, `scripts/mutate.py` | 40 planted RTL bugs, each must be detected (39 by the lockstep, one by the lane block tests) |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 97 cocotb tests against independent bus models, see the table in section 5 |
-| Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 34 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 101 cocotb tests against independent bus models, see the table in section 5 |
+| Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 35 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
-| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 116 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
-| Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from `scripts/noreset_allowlist.txt` |
+| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 136 cocotb and block tests x 3 seeds (the CI run passes `--seed-base` = the run number, so the seeds change from run to run; a failure prints its seed) on Verilator with random initial values in every flop and memory: 0 failed |
+| Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, every async input (host SCK/MOSI/CS_n, `rst_n`, the protocol pins) only through its named synchroniser flop, unreset flops only from `scripts/noreset_allowlist.txt` |
 | Lint, coverage | `scripts/lint.sh`, `scripts/coverage.py` (CI: `lint`, `coverage`) | Verilator lint with commented waivers; coverage numbers in [COVERAGE.md](COVERAGE.md) |
 | Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | The 32 tests of `test/gl_tests.txt` on the synthesized netlist |
 | Gate level, post-layout | Tiny Tapeout `gl_test` job in `gds.yaml` | The same 32 tests (`make GATES=yes`) on the post-layout netlist |
@@ -125,13 +125,13 @@ RTL now blocks all three (`metronome_core.sv`), ISA.md states the rule (register
 ### 3. Mutation test of the lockstep check
 
 `scripts/mutate.py` copies `src/` for each mutant, applies one textual change, runs the lockstep check on it and requires a
-failure. There are 39 mutants, in `lane.sv` (timer, `pend`/`late`, TRACK, SYNC, autopull, NRZI, drop, stuffing, run
+failure. There are 40 mutants, in `lane.sv` (timer, `pend`/`late`, TRACK, SYNC, autopull, NRZI, drop, stuffing, run
 counter, CRC tap, differential pair, MSB nibble order, `DJNZ`, `CMPI`, `SHLB`, reserved ALU functions, `LD` offset, call
 link, event priority, `MTS CNT` against autopull, `DLY` when paused, `PUSH` and `icnt`), in `sync_fifo.sv` (accepts a push
 when full) and in `metronome_core.sv` (linked lane ignores full, linked data also in RX, event routed to the wrong lane,
-lane id, and a lane under reset that still signals, stores or pushes). A mutant whose pattern is not found is reported `STALE`, one that does not run `BROKEN`; only `caught` counts.
+lane id, and a lane under reset that still signals, stores or pushes). One mutant (`IN` stalling on a full RX FIFO with APUSH off) needs a directed situation that the random programs never reach, so it is marked `blocks` and must be caught by the lane block tests instead (`test_in_without_apush_never_stalls_on_full_rx`). A mutant whose pattern is not found is reported `STALE`, one that does not run `BROKEN`; only `caught` counts.
 
-Result: 39/39 mutants caught. Each mutant gets 10 seeds; one that survives gets a second try with 40. Earlier versions of the stimulus
+Result: 40/40 mutants caught. Each mutant gets 10 seeds; one that survives gets a second try with 40. Earlier versions of the stimulus
 missed some mutants (run counter saturation, event set against clear, store during reset); the random programs and the
 host traffic were improved until all were caught, so this number measures the final stimulus, not a first attempt.
 
@@ -142,21 +142,21 @@ host traffic were improved until all were caught, so this number measures the fi
 `fifo_props.sv`, `spi_props.sv`) that instantiate it and read internal signals by hierarchical reference. The
 specification-level decode inside the properties is written separately from the RTL's decode.
 
-CI job `formal` on `main` (`bash scripts/formal.sh`, ends with `FORMAL_RESULT: PASS`): **12 of 12 tasks PASS**. Times below are
-from that run.
+CI job `formal` of that `verify` run (`bash scripts/formal.sh`, ends with `FORMAL_RESULT: PASS`): **12 of 12 tasks PASS**. Times below are
+from that run; they vary by several seconds from run to run (`lane_latek` took 37 s, 46 s and 49 s in three runs).
 
 | Task | Mode and depth | What is proved | Time |
 |---|---|---|---|
 | `lane_grid` | prove (k-induction), 8 | An instruction with the `@` bit issues only when `tick \|\| pend`; exactly one tick is consumed per consuming instruction and none otherwise. | 2 s |
-| `lane_late` | prove, 12 | `LATE` soundness and completeness against an independent shadow timer: if `LATE` is clear every `@` event was on its grid slot, in order; `LATE` is set for no other reason. | 4 s |
-| `lane_latek` | **bmc, depth 24** | The same soundness direction (`bad -> late`) with a closed-form check `since == phase + k*PERIOD` (32-bit multiply). Bounded only. | 49 s |
+| `lane_late` | prove, 12 | `LATE` soundness and completeness against an independent shadow timer: if `LATE` is clear every `@` event was on its grid slot, in order; `LATE` is set for no other reason. | 3 s |
+| `lane_latek` | **bmc, depth 24** | The same soundness direction (`bad -> late`) with a closed-form check `since == phase + k*PERIOD` (32-bit multiply). Bounded only. | 46 s |
 | `lane_single` | prove, 8 | The issue condition for every opcode, one cycle per instruction, next `pc` for every branch kind, `lr`, fetch concurrent with issue (taken branches cost no cycle), state machine transitions. | 2 s |
 | `lane_out` | prove, 8 | Exact next value of `out`/`oe` for `OUT` (all widths, codings, pair, side), `IN` (CK only), `SETP`/`SETE`, `TGL`; unchanged when nothing issues. | 1 s |
-| `lane_fifo` | prove, 8 | No push when full, no pop when empty; push and pop conditions equal the ISA's (including autopull and its exclusions); `ocnt <= 8`, `icnt <= 7`. | 2 s |
+| `lane_fifo` | prove, 8 | No push when full, no pop when empty; push and pop conditions equal the ISA's (including autopull and its exclusions); `ocnt <= 8`, `icnt <= 7`. | 1 s |
 | `lane_timer` | prove, 8 | Exact next `tcnt`, `acc`, `late`, `now` per ISA 3.1. | 1 s |
 | `lane_cover` | cover, 40 | 15 reachability points (non-vacuity): see below. | 7 s |
-| `fifo_prove` | prove, 14 | A tracked entry is never corrupted or reordered; level equals pushes minus pops; `full`/`empty` exact; push when full and pop when empty are ignored. | 1 s |
-| `fifo_cover` | cover | 4 points | 1 s |
+| `fifo_prove` | prove, 14 | A tracked entry is never corrupted or reordered; level equals pushes minus pops; `full`/`empty` exact; push when full and pop when empty are ignored. | 2 s |
+| `fifo_cover` | cover | 4 points | under 1 s |
 | `spi_prove` | prove | `rd_commit` only after a `rd_load`, at most once per load, never while `CS_n` is high; a load outstanding when `CS_n` rises is forgotten. No SCK rate assumed. | 2 s |
 | `spi_cover` | cover | 3 points | 1 s |
 
@@ -195,7 +195,7 @@ events with `LATE` clear, an off-grid `@` setting `LATE`, two ticks available, t
 theirs. Without these, a proof could pass because its premises can never hold.
 
 **Teeth of the proofs.** `python formal/teeth.py` plants one bug at a time in a copy of the RTL (under `build/formal_teeth/`,
-never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` on `main`
+never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` (same run)
 prints `TEETH: 27/27 mutants caught`.
 
 **Findings.** `formal/README.md` records no RTL bug found by the proofs.
@@ -212,10 +212,10 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 |---|---|---|---|
 | `test_host.py` | 10: ID and version, register read/write, memory, restart rule, auto-increment, FIFOs and overflow, lane reset, IRQ pin, output routing, input routing | none | none (host port) |
 | `test_uart.py` | 10: TX at 9600, 115200, 1M and 3M and a fast case; RX at 9600, 115200, with +-2 % clock error and 400 ns jitter, with 1M/3M and TRACK; framing errors; auto-baud | `uart_tx`, `uart_rx`, `uart_autobaud` | `models/uart.py` |
-| `test_spi.py` | 6: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
+| `test_spi.py` | 9: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked), the lower bound of `CS_SETUP`, and the two documented rate limits (target at 6 MHz and lane to lane at 5 MHz must fail) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
 | `test_i2c.py` | 9: controller, target, and both together, each at 100 kHz, 400 kHz and 1 MHz | `i2c_ctrl`, `i2c_target` | `models/i2c.py` |
 | `test_usb.py` | 10: enumeration, STALL and recovery, address and toggles, bad packets, bus reset, interrupt reports, stuffing, clock tolerance, jitter margin | `usb_ls_device` | `models/usb_ls.py` (USB host) |
-| `test_ethernet.py` | 10: TX frames, back to back, overflow and recovery, link pulses, RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
+| `test_ethernet.py` | 11: TX frames, back to back, the largest frame at the default buffer (756 bytes), overflow and recovery, link pulses, RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
 | `test_debug.py` | 4: JTAG IDCODE, JTAG scan and bypass, SWD DPIDR and registers, SWD WAIT/FAULT and line reset | `jtag`, `swd` | `models/misc.py` (`JtagTap`, `SwdTarget`) |
 | `test_misc.py` | 4: PS/2 receive, PS/2 send, 1-Wire ROM read, WS2812 | `ps2_host`, `onewire`, `ws2812` | `models/misc.py` |
 | `test_published.py` | 3: captured Ethernet frame received and transmitted, USB-IF data packets accepted (section 8) | `eth_rx`, `eth_tx`, `usb_ls_device` | `models/eth10.py`, `models/usb_ls.py` |
@@ -223,10 +223,10 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_dmx512.py` | 4: DMX512 packets with padding to the minimum packet time, a 101-slot gapless packet, a slow host (marks between slots), and the negative test that the 15 and 20 Mbaud builds are rejected by the static checker and set `LATE` while 12 Mbaud is accepted and clean (`docs/NEW_PROTOCOL.md`) | `dmx512` | `models/dmx512.py` |
 | `test_can.py` | 23: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
 
-(Counts are of `def test_*` functions in the files; they add up to the 97 that CI reports, with the 3 tests of `test_published.py`, section 8.)
+(Counts are of `def test_*` functions in the files; they add up to the 101 that CI reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `97 tests, 0 failed`.
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `101 tests, 0 failed`.
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -252,7 +252,7 @@ for `test_*.py` edits (a 45-minute hardening run each).
   sequence. Checked locally on the netlist of the `tt_submission` artifact of gds run 50563759669 (main, PR #7), with the
   PDK cell models of the container: 32 of 32 pass in 872 s (about 15 minutes).
 
-The whole suite (82 tests) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
+The whole suite as it was then (82 tests; it has 101 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
 failed. The cause was in the test, not the netlist: it watches the two Ethernet TX pins and measured gaps from every
 instant at which the differential level was 0. In a zero-delay gate-level simulation `uo2` can change one delta cycle before
 `uo3`, which shows as a level of 0 that lasts zero time. The test now keeps only the settled level of each instant, and passes
@@ -274,8 +274,8 @@ second driver.
 
 `scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library) is recorded in `scripts/synth_baseline.json`: 287920 um2 of
 standard cells (SRAM macros not counted, 116740 um2 of it sequential, 19683 cells), ABC delay 7497.7 ps (ABC target 9000 ps;
-clock period in `src/config.json` is 16.6 ns). The CI job `synth_gate` fails if area, cell count or delay grow more than 3 %
-over that baseline. Pre-layout, no wire load, no SRAM timing: **this is not a timing result**; for post-layout timing see
+clock period in `src/config.json` is 16.6 ns). The CI job `synth_gate` fails if area, cell count, delay or the area of any module moves more than 0.5 %
+from that baseline, in either direction (synthesis is deterministic, so the baseline ratchets: an optimisation must refresh it). Pre-layout, no wire load, no SRAM timing: **this is not a timing result**; for post-layout timing see
 [DESIGN.md](DESIGN.md#8-implementation-numbers).
 
 ### 8. Independent cross-checks (sigrok decoders and published vectors)
@@ -286,7 +286,7 @@ above (a common-mode failure). The checks in this section take their verdict fro
 
 | What | Checked against | Where |
 |---|---|---|
-| Pin-level behaviour of UART TX/RX, SPI controller (modes 0 to 3) and target, I2C controller and target (100 kHz, 400 kHz, 1 MHz; addresses, R/W, ACK/NACK, data, repeated START), USB low-speed (SYNC, PID, address/endpoint, data, CRC5 and CRC16 validity, request layer), CAN (ID, extended ID, RTR, DLC, data, ACK slot), 1-Wire (reset/presence, READ ROM, 8 ROM bytes), PS/2 (data, parity, stop), JTAG (TAP states, IDCODE, IR and DR scans), SWD (line reset, JTAG-to-SWD, DPIDR, CTRL/STAT, parity), WS2812 (colours, reset latch), DMX512 (break, MAB, start code and all 512 slots) | libsigrokdecode 0.5.3 decoders (`uart`, `spi`, `i2c`, `usb_signalling`/`usb_packet`/`usb_request`, `can`, `onewire_link`/`onewire_network`, `ps2`, `jtag`, `swd`, `rgb_led_ws281x`, `dmx512`), run by `sigrok-cli` on a VCD of the resolved pin levels (open-drain wired-AND included) | `scripts/sigrok_check.py`, scenarios in `test/xcheck_scenarios.py` (not a `test_*` module, so `py test/run.py` skips it). CI job `verify`, entry `sigrok`, about 130 s of simulation and decoding. |
+| Pin-level behaviour of UART TX/RX, SPI controller (modes 0 to 3) and target, I2C controller and target (100 kHz, 400 kHz, 1 MHz; addresses, R/W, ACK/NACK, data, repeated START), USB low-speed (SYNC, PID, address/endpoint, data, CRC5 and CRC16 validity, request layer), CAN (ID, extended ID, RTR, DLC, data, ACK slot), 1-Wire (reset/presence, READ ROM, 8 ROM bytes), PS/2 (data, parity, stop), JTAG (TAP states, IDCODE, IR and DR scans), SWD (line reset, JTAG-to-SWD, DPIDR, CTRL/STAT, parity), WS2812 (colours, reset latch), DMX512 (break, MAB, start code and all 512 slots) | libsigrokdecode 0.5.3 decoders (`uart`, `spi`, `i2c`, `usb_signalling`/`usb_packet`/`usb_request`, `can`, `onewire_link`/`onewire_network`, `ps2`, `jtag`, `swd`, `rgb_led_ws281x`, `dmx512`), run by `sigrok-cli` on a VCD of the resolved pin levels (open-drain wired-AND included) | `scripts/sigrok_check.py`, scenarios in `test/xcheck_scenarios.py` (not a `test_*` module, so `py test/run.py` skips it). CI job `verify`, entry `sigrok`, 21 scenarios, 206 s of simulation and decoding in the run cited above. |
 | CAN CRC-15 of every decoded frame (sigrok's CAN decoder does not check it) | the third-party `crccheck` library (uv group `xcheck`) | `scripts/sigrok_check.py` |
 | CRC-5/USB, CRC-8/MAXIM-DOW, CRC-15/CAN, CRC-16/USB, CRC-32/ISO-HDLC: check value over `123456789` and residue | RevEng CRC catalogue (https://reveng.sourceforge.io/crc-catalogue/all.htm) | golden model (`sw/tests/test_published.py`) and the RTL CRC unit, set up like the firmware does (`test/blocks/lane/test_published.py`) |
 | CRC5 of five token packets, CRC16 of two data packets, and the bit-exact NRZ packets | USB-IF, "Cyclic Redundancy Checks in USB" (https://www.usb.org/sites/default/files/crcdes.pdf, pages 5 and 6) | the same two files, plus `test/test_published.py`: the USB device firmware answers the published data packets and ignores a copy with one flipped bit |
@@ -338,9 +338,9 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 ```
 . scripts/env.sh
 (cd sw && python3 -m unittest discover -s tests)   # 187 tests
-py test/run.py                                     # 97 protocol tests
-py test/run.py --blocks                            # 34 lane block tests
-py scripts/sigrok_check.py                         # needs sigrok-cli; about 130 s
+py test/run.py                                     # 101 protocol tests
+py test/run.py --blocks                            # 35 lane block tests
+py scripts/sigrok_check.py                         # needs sigrok-cli; about 3.5 minutes
 py scripts/lockstep.py --seeds 64 --cycles 8000
 py scripts/mutate.py
 bash scripts/formal.sh

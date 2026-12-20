@@ -25,7 +25,7 @@ idea and changes these things.
 | Feature | How it works here |
 |---|---|
 | Deadlines in the ISA | Any instruction can carry an `@` prefix (the `S` bit). An `@` instruction issues only on a tick of the lane's timer. If the program arrives after the tick, the instruction still issues, one tick late, and the sticky `LATE` flag is set. The host reads `LATE` from `FAULT` (0x04). |
-| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. Indirect jumps need `.targets`, stall-capable `@out`/`@in` are flagged, and every assumption is listed. A firmware that assembles without a violation or warning, runs with `LATE == 0`, and has no FIFO stalls, is on its grid. |
+| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. Indirect jumps need `.targets`, stall-capable `@out`/`@in` are flagged, and every assumption is listed. A firmware that assembles without a violation or warning, runs with `LATE == 0`, and has no FIFO stalls, is on its grid, under the conditions of the `LATE == 0` guarantee (integer tick period, `SYNC` before the first `@`, `MODE.TRACK` off, no `PERIOD`/`FRAC`/`MODE` write after the `SYNC`, no `WAIT.T` timeout: see Limits below). |
 | Every instruction is one cycle | Instructions execute straight from the SRAM output, and the next fetch happens in the issue cycle, so taken branches cost nothing. Exceptions: `LD`/`ST` take two cycles, `DLY n` takes `max(n,1)` cycles, and instructions that wait (`WAIT`, `PULL`, `POP`, `PUSH`, `PSH`, `OUT`/`IN` on an empty/full shifter or FIFO) stall until their condition holds. The first instruction after a lane starts is preceded by one `FETCH` cycle. |
 | Fractional timer | Tick period is a 16-bit cycle count plus an 8-bit fraction (1/256 cycle). A UART at 115200 baud from a 60 MHz clock is `PERIOD=520, FRAC=213` and the long-term bit time is exact. |
 | Clock recovery | With `MODE.TRACK` the timer is re-centred (half a period) on every edge of `in0`. This is a one-bit clock recovery loop in hardware. Used by the UART, USB, CAN and Ethernet receivers. |
@@ -189,13 +189,13 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | UART RX (with optional TRACK) | `uart_rx.asm` | 1 | 20 | `test_uart.py` | 9600 baud to 6 Mbaud (7.5 with TRACK); ±2 % clock error at 115200 to 3M |
 | UART RX with auto-baud | `uart_autobaud.asm` | 1 | 48 | `test_uart.py` | measures the rate from a leading 0x55 |
 | SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 27 | `test_spi.py` | up to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
-| SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz (6 MHz fails); needs CS_n 10 cycles before the first sample. Controller lane to target lane: 2.5 MHz tested, 5 MHz fails (the two lanes' delays add) |
+| SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz tested; 6 MHz fails (asserted by `test_target_6mhz_fails`); needs CS_n 10 cycles before the first sample. Controller lane to target lane: 2.5 MHz tested, 5 MHz fails (asserted by `test_lane_to_lane_5mhz_fails`; the two lanes' delays add) |
 | QSPI flash read (0x6B) | `qspi_read.asm` | 1 | 50 | `test_spi.py` | up to 15 MHz SCK |
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
 | I2C target (24C02-like) | `i2c_target.asm` | 1 | 94 | `test_i2c.py` | 100 kHz, 400 kHz, 1 MHz |
 | USB 1.1 low speed HID mouse | `usb_ls_device.asm` | 1 | 503 | `test_usb.py` | 1.5 Mbit/s |
-| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes |
-| 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 63 + 109 | `test_ethernet.py` | 10 Mbit/s, ±7 ns jitter, frames up to 796 bytes |
+| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes (a 756-byte frame is sent and a 757-byte one dropped, `test_tx_largest_default_buffer`) |
+| 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 63 + 109 | `test_ethernet.py` | 10 Mbit/s; frames received at ±7 ns edge jitter and ±100 ppm (`test_rx_jitter_margin`; larger jitter was not tried), frames up to 796 bytes (`test_rx_frames`) |
 | JTAG | `jtag.asm` | 1 | 59 | `test_debug.py` | TCK up to 10 MHz (`HALF=3`) |
 | SWD | `swd.asm` | 1 | 208 | `test_debug.py` | 7.5 MHz (`HALF=4`) |
 | PS/2 host | `ps2_host.asm` | 1 | 111 | `test_misc.py` | |
@@ -204,8 +204,8 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | DMX512-A controller | `dmx512.asm` | 1 | 38 | `test_dmx512.py` | 250 kbaud, break 100 us, MAB 16 us, packets of any length up to 513 bytes (the 513-byte packet is exercised only in the sigrok scenario; the cocotb tests use up to 101), padded to the 1204 us minimum; [walkthrough](docs/NEW_PROTOCOL.md) |
 | CAN 2.0A node | `can.asm` | 1 | 480 | `test_can.py`, `sw/tests/test_can_fetch.py` (prefetch byte-spacing sweeps on the golden model) | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
-All 97 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-87 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
+All 101 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
+91 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
 loop is bounded (`.bound`). The next-frame prefetch is split into a header part and data parts, each inside one tick interval of the
 intermission and no pop inside a tick window waits for the host, so every `@` has non-negative slack at all supported rates. The cost: with 5 or 6 data bytes the next SOF can start up to 0.5 bit after the 3-bit intermission, and with 7 or 8 bytes it waits for the host to push them (the TX FIFO holds 8 entries); CAN only fixes a minimum intermission.
@@ -214,7 +214,7 @@ Two demos use lanes together (`test_bridge.py`):
 
 | Demo | Firmware | What it does |
 |---|---|---|
-| UART to SPI bridge | `bridge_uart_rx.asm` + `bridge_spi_tx.asm` | Lane 0 receives UART bytes and hands each one to lane 1, which sends it over SPI. The host does nothing per byte. At 921600 baud the SPI transfer starts about 7 clock cycles after the last data bit. |
+| UART to SPI bridge | `bridge_uart_rx.asm` + `bridge_spi_tx.asm` | Lane 0 receives UART bytes and hands each one to lane 1, which sends it over SPI. The host does nothing per byte. At 921600 baud the SPI transfer was observed to start about 7 clock cycles after the last data bit (the test asserts only that it is under 12). |
 | Trigger | `trigger_match.asm` + `trigger_pulse.asm` | Lane 0 watches a UART line for one byte value and signals lane 3, which drives a pulse an exact number of cycles later. |
 
 Four unrelated protocols running at the same time on four lanes have not been tested together.
@@ -247,8 +247,8 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `scripts/coverage.py`, `test/coverage/` | Line, toggle and functional coverage |
 | `scripts/lint.sh`, `scripts/lint_waivers.vlt` | Verilator lint with commented waivers |
 | `scripts/randinit.py` | The cocotb and block tests on Verilator with random power-up values for every flop and memory, several seeds |
-| `scripts/structural_check.sh` (`.ys`, `.py`), `scripts/noreset_allowlist.txt` | Yosys structural checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from the allowlist |
-| `scripts/synth_gate.py`, `scripts/synth_baseline.json` | Fails CI if area, cell count or logic delay grows more than 3% over the baseline |
+| `scripts/structural_check.sh` (`.ys`, `.py`), `scripts/noreset_allowlist.txt` | Yosys structural checks: no multiple drivers, loops or latches, one clock, every async input (host SPI pins, `rst_n`, protocol pins) only through its named synchroniser flop, unreset flops only from the allowlist |
+| `scripts/synth_gate.py`, `scripts/synth_baseline.json` | Fails CI if area, cell count, logic delay or a module's area moves more than 0.5% from the baseline in either direction (synthesis is deterministic; a shrink needs a baseline refresh too) |
 
 **Build and implementation**
 
@@ -260,7 +260,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `scripts/harden_local.sh`, `scripts/pdn_check.tcl` | Local hardening with LibreLane in Docker: `pdn` (power-grid check in minutes), `place`, `full`, `resume` (see `docs/FLOORPLAN.md`) |
 | `scripts/synth.sh`, `scripts/abc.constr` | Synthesis estimate on the IHP cells (area, pre-layout delay) |
 | `scripts/filelist.py` | Prints the RTL file list from `info.yaml`; `--check` validates the subsets used elsewhere |
-| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado); `scripts/fpga_synth.py` checks it with Yosys in CI (resources, block RAM, XDC pins) |
+| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado); `scripts/fpga_synth.py` checks in CI that it fits (Yosys `synth_xilinx`: resources, block RAM) and that the XDC pin map matches the ports; it does not check FPGA timing |
 
 **Environment and CI**
 
@@ -269,7 +269,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
 | `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus 13, cocotb, IHP cell views) and `versions.env`, the one file of tool pins shared with CI |
 | `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
-| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 Yosys synthesis check and self-test simulation), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate`, `lef_trim_guard` (SRAM LEF trim against the macro GDS), and `pd_gate` (inside `gds.yaml`: metrics gate on the hardening run) |
+| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 fit check with Yosys, pin map and self-test simulation; no timing), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate`, `lef_trim_guard` (SRAM LEF trim against the macro GDS), and `pd_gate` (inside `gds.yaml`: metrics gate on the hardening run) |
 
 ## Limits
 

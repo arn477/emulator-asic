@@ -146,6 +146,22 @@ async def test_tx_back_to_back(dut):
 
 
 @cocotb.test()
+async def test_tx_largest_default_buffer(dut):
+    """The README's 756-byte transmit limit is the default build (BUF 128): that frame is sent, one byte more is dropped."""
+    c = await new_chip(dut)
+    await setup_tx(c)
+    rng = random.Random(SEED + 11)
+    rx = Eth10Receiver(c, "uo2", "uo3")
+    cap = tx_capacity()
+    assert cap == 756, cap
+    data = payload(rng, cap)
+    assert await tx_frame(c, rx, data) == data
+    await c.send(TX, payload(rng, cap + 1), tag_last=True)
+    await rx.expect_no_activity(300)
+    await c.check_no_late()
+
+
+@cocotb.test()
 async def test_tx_overflow_and_recovery(dut):
     """A frame that does not fit the buffer is dropped completely; the next one is sent."""
     c = await new_chip(dut)

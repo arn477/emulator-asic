@@ -2,10 +2,12 @@
 
 All numbers come from `scripts/coverage.py` (one command, about 4 minutes on an 18-core machine in the
 `metronome-dev` container; it prints the same tables). Run it as `py scripts/coverage.py` after `. scripts/env.sh`.
-CI runs it in `.github/workflows/coverage.yaml` (informational, uploads the report as an artifact).
-The figures below are from one run with the CI parameters of the lockstep job: 64 seeds x 8000 cycles, plus the whole cocotb
-protocol suite as it was at commit ef79b79 (78 tests in 10 modules, all passing). The suite has 93 tests now and the figures
-have not been re-run since. Treat them as a snapshot, not as a gate.
+CI runs it in `.github/workflows/coverage.yaml` (the coverage values are informational and uploaded as an artifact; the
+job fails if any lockstep seed or cocotb test fails).
+The figures below are from one run of `scripts/coverage.py` with the CI parameters (64 seeds x 8000 cycles, plus the whole
+cocotb protocol suite: 101 tests in 12 modules on both simulators, all passing and every lockstep seed matching the model) on
+the branch that added the lockstep replay and the failure exit code (base commit 3e304fe of `main`). They are a snapshot of
+that commit's suite, not a gate: re-run the script to refresh them whenever the tests or the RTL change.
 
 ## Method
 
@@ -27,8 +29,10 @@ Each source is simulated twice from the same RTL, because one simulator did not 
   lane (not stalled ones), stalls and their causes, host register reads (at the load strobe) and writes, FIFO/SRC/pin/IRQ
   conditions. The list of bins counted as "possible" is `catalogue()` in `scripts/coverage.py`; it follows `docs/ISA.md`.
 
-Bins are not "hit with a checked result". They only say the stimulus reached that case. Lockstep checks the result
-against the model on every cycle; cocotb tests check what their authors asserted.
+Bins are not "hit with a checked result". They only say the stimulus reached that case. In the coverage run every
+lockstep seed is also replayed on the golden model and compared on every cycle and at the end (the same check as
+`scripts/lockstep.py`), and every cocotb test must pass on both simulators; the script exits non-zero otherwise. What the
+bins count is the stimulus, though: cocotb tests check only what their authors asserted.
 
 ## Code coverage (union of both sources)
 
@@ -43,7 +47,7 @@ against the model on every cycle; cocotb tests check what their authors asserted
 | **Total** | **296/296 (100%)** | **4605/4802 (95.9%)** |
 
 Per source: lockstep alone 281/296 line (94.9%), 3965/4802 toggle (82.6%); cocotb alone 294/296 line (99.3%),
-4164/4802 toggle (86.7%). Lockstep misses 15 line points, all in the SPI block and the host-register decode that it bypasses;
+4174/4802 toggle (86.9%). Lockstep misses 15 line points, all in the SPI block and the host-register decode that it bypasses;
 cocotb misses 2 in `lane` (see below). Neither source alone covers everything.
 
 100% line coverage is a statement about reachability of code, not about correctness. It says nothing about
@@ -51,7 +55,7 @@ combinations of conditions (expression coverage was not measured) or about value
 
 ## Functional coverage
 
-432 of 437 bins hit (98.9%) in the union; lockstep alone 355 (81.2%), cocotb alone 310 (70.9%).
+432 of 437 bins hit (98.9%) in the union; lockstep alone 355 (81.2%), cocotb alone 311 (71.2%).
 
 | Group | Bins | lockstep | cocotb | union |
 |---|---|---|---|---|
@@ -74,7 +78,7 @@ combinations of conditions (expression coverage was not measured) or about value
 | SYNC / DLY variants | 6 | 6 | 4 | 6 |
 | MODE bits seen set | 8 | 8 | 8 | 8 |
 | stall causes | 9 | 9 | 6 | 9 |
-| timer / lane conditions (TRACK re-centre, fractional carry, LATE set, auto pull/push, halt, ...) | 13 | 11 | 11 | 13 |
+| timer / lane conditions (TRACK re-centre, fractional carry, LATE set, auto pull/push, halt, ...) | 13 | 11 | 12 | 13 |
 | host register writes | 46 | 31 | 45 | 46 |
 | host register reads | 56 | 4 | 50 | 51 |
 | SRC links (lane<-lane, lane<-host, linked push delivered) | 24 | 24 | 12 | 24 |

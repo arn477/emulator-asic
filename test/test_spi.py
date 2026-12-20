@@ -31,6 +31,15 @@ def rand_bytes(seed, n):
     return [rng.randrange(256) for _ in range(n)]
 
 
+class DataMismatch(AssertionError):
+    """A transfer that completed (every byte arrived, in time) with the wrong values: what the documented rate and
+    setup limits look like. A timeout or a setup failure is a different exception and never counts as one."""
+
+    def __init__(self, msg, got, want):
+        super().__init__(msg)
+        self.got, self.want = got, want
+
+
 async def recv_frame(c, n):
     """Reads n bytes, in bulk, tags only for the last one (that is where the frame protocol puts it)."""
     first = await c.recv(0, n - 1) if n > 1 else []
@@ -175,8 +184,10 @@ async def target_case(c, hz, n, seed, queued=None, cs_setup_ns=None):
     rx = await ctl.xfer(data)
     got = await recv_frame(c, n)
     want_rx = (reply + [0xFF] * n)[:n]
-    assert rx == want_rx, f"target {hz} Hz: master read {rx} want {want_rx}"
-    assert [b for _, b in got] == data, f"target {hz} Hz: chip got {[b for _, b in got]} want {data}"
+    if rx != want_rx:
+        raise DataMismatch(f"target {hz} Hz: master read {rx} want {want_rx}", rx, want_rx)
+    if [b for _, b in got] != data:
+        raise DataMismatch(f"target {hz} Hz: chip got {[b for _, b in got]} want {data}", [b for _, b in got], data)
     assert [t for t, _ in got] == [0] * (n - 1) + [1], f"tags {got}"
     await c.check_no_late()
 
@@ -217,8 +228,10 @@ async def lane_to_lane(c, hz, n, seed, cs_setup=None):
     await c.send(0, mosi, tag_last=True)
     got0 = await recv_frame(c, n)
     got1 = await recv_frame_lane(c, 1, n)
-    assert [b for _, b in got0] == miso, f"{hz} Hz: controller read {[b for _, b in got0]} want {miso}"
-    assert [b for _, b in got1] == mosi, f"{hz} Hz: target read {[b for _, b in got1]} want {mosi}"
+    if [b for _, b in got0] != miso:
+        raise DataMismatch(f"{hz} Hz: controller read {[b for _, b in got0]} want {miso}", [b for _, b in got0], miso)
+    if [b for _, b in got1] != mosi:
+        raise DataMismatch(f"{hz} Hz: target read {[b for _, b in got1]} want {mosi}", [b for _, b in got1], mosi)
     await c.check_no_late()
 
 
@@ -235,3 +248,60 @@ async def test_ctrl_to_target(dut):
     c.spi_div = 8
     for hz in (1_000_000, 2_500_000):      # lane to lane the delays of both lanes add up: 5 MHz is too fast
         await lane_to_lane(c, hz, 6, 7)
+
+
+# spi_target.asm (header, "CS setup") needs CS_n low 10 cycles before the master's first MISO sample; spi_ctrl.asm
+# samples MISO 3 cycles after the start of its tick grid, which starts CS_SETUP cycles after CS_n falls.
+TARGET_CS_SETUP_CYCLES = 10
+CTRL_SAMPLE_AFTER_GRID = 3
+CS_SETUP_MIN = TARGET_CS_SETUP_CYCLES - CTRL_SAMPLE_AFTER_GRID
+
+
+@cocotb.test()
+async def test_ctrl_cs_setup_lower_bound(dut):
+    """The default CS_SETUP of spi_ctrl is not slack to be trimmed: the target needs CS_SETUP + 3 >= 10 cycles, so 7
+    works and every value below it makes the first reply byte (bit 7 read from the idle-high MISO) come back wrong."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    await lane_to_lane(c, 1_000_000, 6, 7, cs_setup=CS_SETUP_MIN)          # at the minimum: transfers
+    for cs in (CS_SETUP_MIN - 1, 5):
+        try:
+            await lane_to_lane(c, 1_000_000, 6, 7, cs_setup=cs)
+        except DataMismatch as e:
+            # the transfer completed; the only wrong thing is bit 7 of the first reply byte, which the target had not
+            # driven yet (MISO still idles high, and the first reply byte of this test has bit 7 = 0)
+            assert e.got and e.want and e.got[0] ^ e.want[0] == 0x80, \
+                f"CS_SETUP={cs}: expected only bit 7 of the first byte to differ, got {e.got} want {e.want}"
+            continue
+        raise AssertionError(f"CS_SETUP={cs} (below the minimum {CS_SETUP_MIN}) still transferred: "
+                             f"fw/spi_target.asm's 10-cycle CS setup no longer binds, update the header and this test")
+
+
+
+# ------------------------------------------------------------------ rate limits stated in the README
+
+async def must_fail(coro, what):
+    """The README says this combination fails; if it starts to work, the README (and the firmware header) is stale."""
+    try:
+        await coro
+    except DataMismatch as e:   # only a completed transfer with wrong data; a timeout or setup error propagates
+        return str(e)[:160]
+    raise AssertionError(f"{what} passed; the limit in README.md and the firmware header is out of date")
+
+
+@cocotb.test()
+async def test_target_6mhz_fails(dut):
+    """spi_target needs a half period of 6 cycles or more: 5 MHz (6 cycles) works (test_target), 6 MHz (5 cycles) does not."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    why = await must_fail(target_case(c, 6_000_000, 8, 60, cs_setup_ns=200), "spi_target at 6 MHz SCK")
+    dut._log.info("spi_target at 6 MHz fails as documented: %s", why)
+
+
+@cocotb.test()
+async def test_lane_to_lane_5mhz_fails(dut):
+    """Controller lane to target lane: 2.5 MHz works (test_ctrl_to_target), 5 MHz does not, the delays of both add up."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    why = await must_fail(lane_to_lane(c, 5_000_000, 6, 7), "spi_ctrl to spi_target at 5 MHz SCK")
+    dut._log.info("lane to lane at 5 MHz fails as documented: %s", why)

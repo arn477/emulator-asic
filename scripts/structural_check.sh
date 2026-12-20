@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Structural RTL checks with Yosys (no simulation): check -assert (multiple drivers, combinational loops, undriven
 # wires), no latches, a single clock domain, no new flip-flops without reset (scripts/noreset_allowlist.txt), and
-# ui_in[7:3] / uio_in reaching state only through the input synchroniser. Details: scripts/structural_check.py.
+# every input (ui_in, uio_in, rst_n) reaching state only through its named synchroniser flop. Details: scripts/structural_check.py.
 # Usage: scripts/structural_check.sh [src dir]     (default src/; the file list is always info.yaml's)
 set -euo pipefail
 cd "$(dirname "$0")/.."

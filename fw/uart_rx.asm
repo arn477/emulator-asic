@@ -10,7 +10,7 @@
 ;           the edge (resync per byte, so sender clock error only accumulates over 9.5 bits). Samples use `@`.
 ;           The longest path between two `@` is one instruction. The checker budget is the bit time (3/4 of it
 ;           with TRACK, as an edge can shorten a tick interval).
-; Limits  : proven in simulation up to 6 Mbaud (10 cycles/bit); 7.5 Mbaud (8 cycles) needs TRACK=1.
+; Limits  : tested in simulation up to 6 Mbaud (10 cycles/bit); 7.5 Mbaud (8 cycles) needs TRACK=1.
 ; Resync  : sampling happens about one cycle after the exact mid-bit point (edge detection latency).
 
 .equ BAUD  115200

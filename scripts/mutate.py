@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Mutation test of the lockstep check: plants one bug at a time in a copy of the
 RTL and requires the check to fail. A surviving mutant is a hole in the verification.
+A mutant with a fifth field "blocks" is one the random lockstep cannot see (it needs a directed situation, e.g. a
+full RX FIFO with a mode bit off); there the block tests (test/run.py --blocks) must fail instead.
 
     python scripts/mutate.py [-j 6] [--seeds 10] [--cycles 4000]
 """
@@ -54,6 +56,9 @@ MUTANTS = [
     ("reset lane still stores", C, "(c_we && !lrst[n])", "c_we"),
     ("reset lane still pushes to its link", C, "&& !lrst[src[n][1:0]]", ""),
     ("lane id wrong", C, ".lane_id   (ID ", ".lane_id   (~ID"),
+    # block-test mutants: the lockstep never has IN with APUSH off, 8 bits in the ISR and RX full together
+    ("IN stalls on full RX with APUSH off", L, "!sh_extra && m_apush && in_done && rx_full",
+     "!sh_extra && in_done && rx_full", "blocks"),
 ]
 
 
@@ -65,7 +70,7 @@ def run(job):
 
 
 def run_once(job):
-    i, (name, fn, old, new), seeds, cycles = job
+    i, (name, fn, old, new, *how), seeds, cycles = job
     base = os.path.join(ROOT, "build", "mutants", f"m{i}")
     shutil.rmtree(base, ignore_errors=True)
     src = os.path.join(base, "src")
@@ -75,6 +80,14 @@ def run_once(job):
     if text.count(old) < 1:
         return name, "STALE", "pattern not found"
     open(p, "w", encoding="utf8", newline="\n").write(text.replace(old, new))
+    if how == ["blocks"]:
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "test", "run.py"), "--blocks", "-j", "1"],
+                           capture_output=True, text=True, env=dict(os.environ, BLOCKS_SRC=src))
+        if "TESTBENCH_RESULT" not in r.stdout:
+            return name, "BROKEN", (r.stdout + r.stderr)[-300:]
+        shutil.rmtree(base, ignore_errors=True)
+        failed = r.stdout.count("\nFAIL ")
+        return name, ("caught" if failed else "SURVIVED"), f"{failed} block tests failed"
     r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "lockstep.py"), "--seeds", str(seeds), "--cycles",
                         str(cycles), "-j", "1", "--src", src, "--work", os.path.join(base, "w")],
                        capture_output=True, text=True)

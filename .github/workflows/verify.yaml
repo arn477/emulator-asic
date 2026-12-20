@@ -19,7 +19,7 @@ jobs:
           - {name: blocks, run: "py test/run.py --blocks"}
           - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
           - {name: mutation, run: "py scripts/mutate.py -j 4"}
-          - {name: randinit, run: "py scripts/randinit.py --seeds 3"}
+          - {name: randinit, run: "py scripts/randinit.py --seeds 3 --seed-base $(( ${{ github.run_number }} * 3 ))"}
           - {name: structural, run: "bash scripts/structural_check.sh"}
           - {name: formal, run: "bash scripts/formal.sh"}
           - {name: formal-teeth, run: "py formal/teeth.py"}
@@ -36,9 +36,11 @@ jobs:
           enable-cache: true
       - name: Install Python dependencies (uv.lock)
         run: uv sync --frozen --group test --python "$(which python)"
-      - name: test/requirements.txt matches uv.lock
+      - name: test/requirements.txt and uv.lock match their sources
         if: matrix.name == 'unit'
-        run: bash scripts/check_requirements.sh
+        run: |
+          bash scripts/check_requirements.sh
+          uv lock --check
       - name: Install sigrok-cli (independent protocol decoders)
         if: matrix.name == 'sigrok'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends sigrok-cli

@@ -1,9 +1,9 @@
 """Known-answer vectors taken from PUBLISHED sources, not derived by anything in this repository.
 
-Why: the RTL, golden model, firmware, device models and tests were all written by the same AI model family from one
-spec, so a consistent misreading of a standard would pass every internal check. Everything below was fetched from
-the cited location and is copied verbatim; if a check built on these values fails, do not "fix" the value, find out
-which side is wrong from the standard. Users: sw/tests/test_published.py (golden model), test/blocks/lane/
+Why: the RTL, golden model, firmware, device models and tests were written with AI assistance (Claude), from one
+spec that the authors planned, so a consistent misreading of a standard would pass every internal check. Everything
+below was fetched from the cited location and is copied verbatim; if a check built on these values fails, do not "fix"
+the value, find out which side is wrong from the standard. Users: sw/tests/test_published.py (golden model), test/blocks/lane/
 test_published.py (RTL CRC unit), test/test_published.py (chip level), scripts/sigrok_check.py.
 """
 

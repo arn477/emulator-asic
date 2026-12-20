@@ -10,7 +10,7 @@ prints the resource use against the xc7a35t capacity and fails if
   - any resource exceeds the device,
   - the SRAM did not map to block RAM (one RAMB18 per macro instance, 8 in total),
   - the top-level ports and the PACKAGE_PINs of fpga/basys3/basys3.xdc do not match one to one.
-This is an estimate (Vivado does the real P&R, timing and DRC: fpga/basys3/build.tcl), but it catches RTL that no longer
+This is a fit and pin-map check, not a timing check (Vivado does the real P&R, timing and DRC: fpga/basys3/build.tcl), but it catches RTL that no longer
 synthesises for the FPGA and pin-map drift. Stdlib only; needs yosys on PATH.
 """
 import argparse

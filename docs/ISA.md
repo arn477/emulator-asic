@@ -16,8 +16,12 @@ Two rules define the timing:
    exceptions are `LD`/`ST` (two cycles), `DLY`, and instructions that explicitly wait.
 2. **Deadlines are part of the instruction set.** Any instruction prefixed with `@`
    executes exactly on a tick of the lane's timer. If the program gets there too late,
-   the hardware sets the sticky `LATE` flag. So `LATE == 0` proves every `@` edge was
-   on the grid.
+   the hardware sets the sticky `LATE` flag. So `LATE == 0` means every `@` edge was
+   on the grid, under conditions: an integer tick period (`FRAC == 0`), a `SYNC` before the first
+   `@`, `MODE.TRACK` off, no write to `PERIOD`/`FRAC`/`MODE` after the `SYNC`, and no `WAIT.T`
+   timeout (it consumes a tick without setting `LATE`). The formal proof covers exactly these
+   cases (docs/VERIFICATION.md, section 4); outside them `LATE` is still set by a missed
+   deadline, but `LATE == 0` is not proved to mean "on the grid".
 
 All arithmetic is unsigned and wraps. "mod 512" applies to all memory addresses.
 

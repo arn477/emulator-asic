@@ -8,7 +8,7 @@
 ;           bit time is exact (each edge is within one cycle of ideal, 16.7 ns).
 ; FIFO    : TX FIFO (host -> lane): one byte per frame; the tag is ignored.  RX FIFO: unused.
 ; Timing  : one `@` per bit edge, the timer ticks once per bit. The longest path between two `@` is 3 instructions
-;           (stop bit -> next start bit), so bit times down to 4 cycles (15 Mbaud) are statically fine and were proven in simulation.
+;           (stop bit -> next start bit), so bit times down to 4 cycles (15 Mbaud) are statically fine and were tested in simulation.
 
 .equ BAUD 115200
 .equ CLK  60000000

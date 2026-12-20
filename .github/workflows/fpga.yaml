@@ -1,10 +1,12 @@
-# Basys 3 FPGA prototype (fpga/basys3), checks that need no Vivado: Yosys synth_xilinx resource/block-RAM/pin-map check
-# (scripts/fpga_synth.py) and the board self-test run on a simulation of basys3_top (fpga/basys3/sim.py).
+# Basys 3 FPGA prototype (fpga/basys3), checks that need no Vivado: a Yosys synth_xilinx fit check (resources, block RAM)
+# and the XDC pin map (scripts/fpga_synth.py). It does NOT check timing: there is no placement, routing or STA here
+# (Vivado does that, fpga/basys3/build.tcl) and the board self-test run on a simulation of basys3_top (fpga/basys3/sim.py).
 # Replaces the Tiny Tapeout ice40up5k template job (it was disabled and does not apply to this design).
 name: fpga
 on: [push, pull_request, workflow_dispatch]
 jobs:
   basys3:
+    name: basys3 fit and pin map (no timing)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -23,7 +25,7 @@ jobs:
         uses: ./.github/actions/setup-iverilog
       - name: Install OSS CAD Suite (Icarus, Yosys)
         uses: ./.github/actions/setup-oss-cad
-      - name: Yosys synth_xilinx (xc7a35t capacity, block RAM, XDC pins)
+      - name: Yosys synth_xilinx fit check (xc7a35t capacity, block RAM) and XDC pin map; no timing
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"
           . scripts/env.sh
