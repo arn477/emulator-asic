@@ -217,7 +217,9 @@ So the static slack and the hardware flag agree at the threshold when the violat
 The checker is path-based and pessimistic, though: it reports a violation if a path *can* be too long, not if it is taken. The last build, 15 Mbaud
 with `MINPKT_US=10`, is rejected for the padding loop (slack -1), but its minimum packet time is already met by the break and MAB, so the loop is
 never entered and `LATE` stays clear. Static rejection does not imply a run-time fault. The static check also cannot see FIFO stalls;
-`LATE` covers the case where that assumption is wrong at run time.
+`LATE` covers the case where that assumption is wrong at run time. The same holds for the host: the static check and the
+per-firmware formal proof (VERIFICATION.md section 4a) assume that the host never pauses the lane (`RUN = 0`) after the `SYNC`,
+that a non-empty TX FIFO the firmware pulls from does not run dry, and that the RX FIFO is never full.
 
 ## 5. Model, tests, sigrok
 

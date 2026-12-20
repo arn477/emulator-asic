@@ -76,6 +76,7 @@ the statement "no human review is claimed" above and below is no longer true.
 | RTL against model | Random lockstep, `scripts/lockstep.py` | Whole-state comparison of 4 lanes every cycle |
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 40 planted RTL bugs, each must be detected (39 by the lockstep, one by the lane block tests) |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
+| Per-firmware `LATE` never set | Formal, unbounded PDR on the real lane with one firmware image as ROM, `scripts/formal_late.py` (CI: `formal_late`) | 16 of 23 firmware proved, 7 inconclusive and not claimed; assumptions and holes in section 4a |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
 | Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 101 cocotb tests against independent bus models, see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 35 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
@@ -200,6 +201,112 @@ prints `TEETH: 27/27 mutants caught`.
 
 **Findings.** `formal/README.md` records no RTL bug found by the proofs.
 
+### 4a. Per-firmware LATE proof
+
+Section 4 proves properties of the lane for every program. This proof is about one assembled firmware at a time: for each
+image in `fw/`, that **`LATE` is never set and the image is never overwritten**, for every behaviour of the host and of the pins
+inside the assumptions below. It is run by `scripts/formal_late.py` (CI workflow `formal_late`) from the table
+`formal/late/firmware.toml`, on the harness `formal/late/late_fw.sv`: the real `lane` and `isa` (the RTL file list is taken from
+`info.yaml` through `scripts/filelist.py`, restricted to what `lane` instantiates) with the assembled image as a ROM, and an unbounded
+proof by SymbiYosys engine `abc pdr` (property-directed reachability). The assertions are `!late` and "no write to a word that
+holds an instruction".
+
+**The claim, exactly: 16 of the 23 firmware in `fw/` are proved, 7 are inconclusive (timeout) and are not claimed.**
+
+* Proved: `bridge_spi_tx`, `bridge_uart_rx`, `dmx512`, `eth_rx`, `eth_rx_buf`, `i2c_target`, `jtag`, `ps2_host`,
+  `spi_ctrl`, `spi_target`, `trigger_match`, `trigger_pulse`, `uart_autobaud`, `uart_rx`, `uart_tx`, `ws2812`, each at the
+  constants the file ships with. The table pins only those constants.
+* Inconclusive, no result either way: `can`, `eth_tx`, `onewire`, `qspi_read`, `swd`, `usb_ls_device` (PDR did not finish in
+  900 s), and `i2c_ctrl`. `i2c_ctrl` was proved in four runs (657 s in the earlier study; 60, 96 and 703 s here) and did not finish
+  in 600 to 2400 s in more than ten others, on the same input; PDR's convergence there is luck, so it cannot gate CI and is not
+  claimed. All seven are listed in the table as `excluded` with a reason, and the driver refuses a firmware that is neither
+  proved nor excluded.
+* `eth_rx`, `eth_rx_buf`, `i2c_target`, `spi_target` and `trigger_pulse` contain no tick-consuming instruction (no `@`, no `DLY.T`;
+  the check "no deadline event can happen" passes), so `LATE` cannot be set there by construction. Their entries prove that
+  with no assumption at all; they say nothing about timing.
+
+**What "proved" is conditioned on.** The assumptions of the harness, each switchable by a define, and the table lists the
+subset each firmware is proved with (fewer is better; an assumption is dropped from a firmware only if the proof still goes
+through without it):
+
+| Assumption | Meaning | Needed by |
+|---|---|---|
+| `RUN1` | the host never pauses the lane (`RUN = 0`) after the first cycle. A pause sends the lane through `IDLE` and `FETCH` on resume, cycles the static slack does not contain, so a deadline can be missed. | every firmware that consumes ticks |
+| `FIFOA` | a TX FIFO that is non-empty stays non-empty until the lane pops it: the host does not run it dry while the firmware pulls from it | `uart_tx`, `dmx512`, `spi_ctrl` |
+| `NOFULL` | the RX FIFO is never full (the host drains it) | `jtag`, `bridge_uart_rx`, `bridge_spi_tx`, `uart_autobaud` |
+
+(`spi_ctrl` is proved with either `FIFOA` or `NOFULL`; with only `RUN1` PDR did not finish in 900 s, so one is kept.)
+
+The condition "the host never pauses the lane after the `SYNC`" is new in this section: the earlier lists of conditions of the
+`LATE == 0` guarantee (README, ISA.md, section 4 above) did not have it, and they now do.
+
+**Holes, all of them:**
+
+1. **One lane, not the chip.** The harness has a single lane. Links to other lanes, the event routing, the pin crossbar, the host
+   register file and `metronome_core.sv` are not in it. `evt_set` and `irq_clr` are free inputs, `lane_id` is fixed.
+2. **Non-code words are havoc.** A memory read of an address that is not an instruction returns a free value (data memory is
+   fully abstract), and `in` (the pins), `tx_head`, `tx_empty` (subject to `FIFOA`) and `rx_full` (subject to `NOFULL`) are free
+   every cycle. The data a firmware keeps in memory is therefore not modelled; the proof covers every value it could read.
+3. **No host SPI access while the lane runs.** The host reaching into the lane memory through the SPI bridge (and the stall it
+   causes) is not modelled; the image is the ROM and is the same in every cycle after the start.
+4. **No other lanes** (they share the SPI bridge, the memory ports and the event bus).
+5. **The solver is trusted.** The result comes from `abc pdr` through SymbiYosys. Its inductive invariant is not extracted or
+   re-checked by an independent checker. The teeth below are the only guard against an unsound result.
+6. **The assembler is trusted.** The ROM is what `metronome.asm` produces from the source with the normal (non-forced) build, so
+   a build the static checker rejects cannot be proved. Whether the assembler encodes the source correctly is tested elsewhere
+   (golden model, lockstep), not proved here.
+7. **`late_clr = 0`** (the host never clears `LATE`; a clear would hide an earlier set).
+8. **The image is fixed after start**: the proof asserts that no instruction word is written, so the claim holds for the image
+   as assembled, not for self-modifying use.
+9. **`WAIT.T` timeouts do not set `LATE` by design** (they consume a tick on purpose), so a firmware that depends on them is
+   outside the "on the grid" reading of `LATE == 0` even when it is proved here.
+10. `LATE == 0` is a statement about the flag. For every firmware that is proved, the claim "the flag stays clear" is what is
+    proved; that this means the pins toggle on the intended schedule is covered by the protocol tests (section 5), not here.
+11. **Constants.** A firmware is proved at the constants listed in the table. A different `-D` build is a different image and
+    needs its own entry; the teeth entries show that the proof fails at faster constants the checker rejects.
+
+**Non-vacuity.** A proof would be empty if the assumptions made the deadline events unreachable. For every proved firmware that
+has any, the table has a `reach` run: the same harness with the assertion "the n-th deadline event has not happened" must
+**fail**. A deadline event is what can set `LATE`: an issued `@` instruction or a counted `DLY.T` cycle. Results:
+
+* `reach` fails (events reachable) with n = 3 at the shipped constants: `jtag`, `ps2_host`, `spi_ctrl`, `bridge_spi_tx`, `ws2812`.
+* with n = 1 at the shipped constants: `uart_tx`, `dmx512`.
+* with n = 3 only at a faster build of the same firmware (so the first events are within reach of the solver): `uart_tx`
+  (12 Mbaud), `uart_rx`, `bridge_uart_rx`, `trigger_match` (12 Mbaud), `dmx512` (`CLK=1250000`),
+  `uart_autobaud` (`PMIN=2`). **At the shipped constants the first deadline event of `uart_rx`, `bridge_uart_rx`,
+  `trigger_match` and `uart_autobaud` was not reached within 240 to 300 s in exploratory runs** (the first `@` is hundreds of
+  cycles after the start edge; these runs are not in the table); the shipped images share their code with the fast builds, and the assumptions are the same, but this is evidence,
+  not a demonstration at the shipped constants. `uart_tx` and `dmx512` are reached once at the shipped constants and three times only at the fast build.
+* `eth_rx`, `eth_rx_buf`, `i2c_target`, `spi_target`, `trigger_pulse`: the run must **pass** with n = 1 (no deadline event can
+  happen); this is how the table records that they are trivially clear.
+
+An earlier study counted only `@` instructions and found that `ps2_host` could never reach three of them, and suspected the proof was
+vacuous. The cause was the counter: `ps2_host` has no `@`, but its `DLY.T` instructions consume ticks and set `LATE` when late (the
+lane's rule is `consume && pend && !wait_timeout`). With the counter on that term the run for `ps2_host` fails at n = 3, and dropping
+`RUN1` makes its proof fail, so it is not vacuous.
+
+**Teeth.** Each of these must fail formally, and the driver checks that the builds that are meant to be rejected by the static
+checker are rejected by the assembler without `--force` before it assembles them with it:
+
+* `uart_tx` at 20 Mbaud (3 cycles per bit; it passes at 15 Mbaud), `dmx512` at `CLK=1000000` (it passes at 1250000),
+  `trigger_match` at 20 Mbaud, `uart_rx` at 60 Mbaud, `bridge_uart_rx` at 30 Mbaud, `jtag` with `HALF=1`, `spi_ctrl` and
+  `bridge_spi_tx` at 30 MHz SCK, `ws2812` with `TICK=1`, `uart_autobaud` with `PMIN=1` (the same check on `i2c_ctrl` with `TICK=2` also failed, but `i2c_ctrl` is not in the table);
+* dropping `RUN1`: `uart_tx`, `dmx512`, `jtag`, `ps2_host`, `spi_ctrl`, `ws2812`, `bridge_spi_tx`;
+* dropping `FIFOA`: `uart_tx` (at 12 Mbaud) and `dmx512` (at `CLK=1250000`), both at a faster build where the stall is within reach of the solver;
+* dropping `NOFULL`: `jtag`.
+
+**How it is run.** `python3 scripts/formal_late.py` (OSS CAD Suite on `PATH`, one core per job, `-j` jobs in parallel). It fails when
+a proved entry does not prove, a teeth run does not fail, a reach run does not behave as the table says, or the table disagrees
+with `fw/` (a file missing from it, or a name in it without a file). The summary table lists the assumptions next to each result.
+`scripts/test_formal_late.py` tests those table checks without a solver.
+
+**Run times.** PDR restarts on wall-clock timers, so the time of one proof varies a lot between runs of the same input
+(`bridge_spi_tx`: 106 s once, a timeout at 900 s in another run; `i2c_ctrl` as above). A run that hits its cap is therefore started
+again (`attempts` in the table; a PASS or FAIL is final at once, so a retry cannot hide a failure). Most proofs take under 15 s;
+the longest are `uart_tx` (about 110 to 320 s), `dmx512` (40 to 375 s) and `bridge_spi_tx` (100 to 150 s per good start). The
+complete run with 4 parallel jobs takes about 17 minutes on an 18-core container and about 32 minutes on a 4-core GitHub runner
+(`uart_tx` alone took 697 s there).
+
 ### 5. Protocol tests against independent device models
 
 `test/run.py` runs cocotb modules on the Icarus simulation of `tt_um_metronome` at 60 MHz. The tests use only the chip's pins
@@ -318,9 +425,11 @@ These checks still share the stimulus with the tests and do not replace a test a
   IRQ) is covered by the lockstep check (links, events, lane state), by `test_host.py`, and by the protocol tests, but
   by no proof.
 - **No silicon and no real-device test.** All devices on the other end of the wire are models.
-- **The `@` guarantee is conditional** (assumptions 4 to 6 above). For a fractional period, with `TRACK` on, after a
-  `WAIT.T` timeout or a write to the timer registers, `LATE == 0` is not proved to mean "on the grid". ISA.md states the
-  guarantee without these conditions.
+- **The `@` guarantee is conditional** (assumptions 4 to 6 above, and the three of the per-firmware proof in section 4a). For a
+  fractional period, with `TRACK` on, after a `WAIT.T` timeout or a write to the timer registers, `LATE == 0` is not proved to
+  mean "on the grid". The per-firmware proof also needs: the host never pauses the lane (`RUN = 0`) after the `SYNC`, a
+  non-empty TX FIFO that the firmware pulls from never runs dry, and the RX FIFO is never full. ISA.md states the guarantee
+  without these conditions.
 - **FIFO stalls are outside the static timing check** (they are listed as assumptions in the assembler's output; `.bound` is an author assertion; the checker's soundness is tested against the golden model on random programs and on deterministic wait.t shapes (wait loops, a wait entered after its tick) in `sw/tests/test_timing_soundness.py`, not proved; `.targets` and `.bound` are author claims) and `lane_latek` is bounded to 24 cycles.
 - **Four unrelated protocols running at once on the four lanes** have not been tested together.
 - **Reset and clock domain behaviour, power, the I/O pad behaviour of open-drain pins and metastability** of the two-flop
