@@ -212,11 +212,8 @@ def check_can(vcd, exp):
         if crc != f["crc"]:
             errs.append(f"CAN frame {i} (id {cid:#x}): CRC on the wire {f['crc']:#06x}, third-party CRC-15 {crc:#06x}")
     warn = texts(sigrok(vcd, dec, "can=warnings"))
-    allowed = "Identifier bits 10..4 must not be all recessive"
-    n_reserved = sum(1 for f in frames if f["base"] is not None and f["base"] >= 0x7F0)
-    other = [t for t in warn if t != allowed]
-    if other or len(warn) != n_reserved:
-        errs.append(f"CAN warnings {warn[:4]} (only the reserved-ID warning for {n_reserved} frames is expected)")
+    if warn:
+        errs.append(f"CAN decoder warnings: {warn[:4]}")
     return errs
 
 

@@ -184,7 +184,7 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | PS/2 host | `ps2_host.asm` | 1 | 111 | `test_misc.py` | |
 | 1-Wire master | `onewire.asm` | 1 | 95 | `test_misc.py` | standard speed |
 | WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
-| CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header) |
+| CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
 All 82 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
 72 protocol tests. `can.asm` gives 6 timing-checker warnings (5 "unanchored" `@` instructions and 1 path with an unanchored

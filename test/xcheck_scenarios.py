@@ -249,7 +249,7 @@ async def can_rx(dut):
     frames = []
     for i in range(10):
         if i % 5 == 4:
-            cid, data = rng.randrange(1 << 29), bytes(rng.randrange(256) for _ in range(rng.randrange(1, 9)))
+            cid, data = rng.randrange(0x7F0) << 18 | rng.randrange(1 << 18), bytes(rng.randrange(256) for _ in range(rng.randrange(1, 9)))
             ack = await node.send(cid, data, ext=True)
             frames.append(dict(id=cid, ext=True, rtr=False, dlc=len(data), data=data.hex(), acked=ack))
         else:

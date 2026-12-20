@@ -11,6 +11,9 @@
 ; Transmit: bus-idle detect, joins an SOF already on the bus (hard sync), bit-wise arbitration (every bit is read
 ;   back at ~3/8 of the bit; a recessive bit read back dominant while in the arbitration field = lost: the lane
 ;   keeps receiving the same frame and retries afterwards), ACK check. No retry after ack/bit errors.
+; Identifiers: CAN 2.0 forbids IDs whose 7 most significant bits are all recessive (0x7F0..0x7FF; for 2.0B the base ID).
+;   This firmware does not check it: it transmits any host-supplied ID and accepts such IDs when received (controllers
+;   differ; the standard puts the rule on the sender). Hosts must not queue them; sigrok's decoder warns about them.
 ; FIFO protocol:
 ;   TX FIFO (host -> lane), one frame: id_hi = ID[10:3], b1 = ID[2:0]<<5 | RTR<<4 | DLC, then min(DLC,8) data bytes
 ;     (none if RTR). Push the whole frame in one burst (the lane pops it at once, header + data).

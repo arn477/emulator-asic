@@ -241,9 +241,8 @@ a wrong published value), not committed.
 **Not covered.** sigrok has no 10BASE-T (Manchester) decoder, so Ethernet relies on the captured frame and the catalogue
 residue; QSPI and the SPI-flash command layer, auto-baud, and clock-error or jitter cases are not decoded (sigrok's timing is
 not tolerance-tested). Decoder limitations that shaped the scenarios: sigrok 0.5.3's CAN decoder does not check the CRC and
-mis-decodes remote frames with DLC > 0 (the scenarios use DLC 0), warns "ID10..4 must not be all recessive" for identifiers
-0x7F0 to 0x7FF (the CAN 2.0 rule; the existing CAN tests use 0x7FF for stuffing coverage, which a real controller may
-refuse to send), its PS/2 decoder needs one more falling clock edge to finish a frame, and its 1-Wire decoder requires
+mis-decodes remote frames with DLC > 0 (the scenarios use DLC 0), warns for identifiers 0x7F0 to 0x7FF (CAN 2.0 forbids them; the tests now use only legal IDs, 0x7EF for the
+all-recessive stuffing case, and any sigrok warning fails the check; `can.asm` itself does not reject them), its PS/2 decoder needs one more falling clock edge to finish a frame, and its 1-Wire decoder requires
 standard 60 us slots (the existing test shortens read slots to 40 us for speed; the scenario uses the firmware's default 64 us).
 These checks still share the stimulus with the tests and do not replace a test against real devices.
 
