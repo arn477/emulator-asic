@@ -26,10 +26,10 @@ the top edge in `FS`. The eight macros take 0.225 mm2.
 - The instance names in `src/config.json` are `u_core.u_mem<lane>.bank<0|1>`. The memories are written out, not generated, so
   the names have no brackets to escape.
 
-Status: the arithmetic is checked. The first place and route run failed in `OpenROAD.IRDropReport` with 72 PSM-0043 and PSM-0069:
+Status: place and route passes in the Tiny Tapeout flow (`gds`, `precheck`, `gl_test`; results in [DESIGN.md](DESIGN.md#8-implementation-numbers)), with this floorplan. The first run failed in `OpenROAD.IRDropReport` with 72 PSM-0043 and PSM-0069:
 the macro LEF has a Metal4 OBS band (y 39.085-45.205) between the `VDD!` and `VDDARRAY!` segments of each power column, with no metal
 under it in the GDS, and the stripes that feed both segments cross it. `SramClassic` (`librelane_plugin_sram_pdn.py`,
-`trim_sram_lef.py`, selected by `meta.flow` in `src/config.json`) hands LibreLane a LEF copy with the power columns cut out of that band.
+`trim_sram_lef.py`, selected by `meta.flow` in `src/config.json`) hands LibreLane a LEF copy with the power columns cut out of that band, and the check passes.
 
 ## Local place and route
 
@@ -39,7 +39,7 @@ config. It clones tt-support-tools into `tt/` and builds `.venv-tt` on first use
 ```
 scripts/harden_local.sh pdn            # synthesis .. Project.ExtendPowerStripes + PSM connectivity check (about 4 min)
 scripts/harden_local.sh place          # .. detailed placement
-scripts/harden_local.sh full           # everything, IRDropReport included (CI takes about 45 min)
+scripts/harden_local.sh full           # everything, IRDropReport included (CI takes about 50 min)
 scripts/harden_local.sh resume place   # continue runs/local from its last finished step to the given target (pdn|place|full)
 scripts/harden_local.sh check          # only the connectivity check on runs/local
 ```

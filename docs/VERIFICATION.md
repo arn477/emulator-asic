@@ -1,14 +1,18 @@
 # Verification write-up
 
-This document says what was checked, how, and what was not. Numbers come from files in this repository or from commands
-run while writing it; results that were still being collected carry a `RESULT` marker in double braces.
+This document says what was checked, how, and what was not. Every number below comes from a file in this repository or
+from a CI run, and is paired with the command or CI job that reproduces it. Unless stated otherwise the CI figures are
+from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synth_gate` on commit `e64efc1` of `main`
+(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50556848746 (the head
+of PR #7, which has the same `src/config.json` as `main`).
 
 ## How AI tools were used
 
 - The design and its integration were done by Claude (Claude Code): the specification [ISA.md](ISA.md), the RTL in `src/`,
   the integration of the parts, and the debugging.
 - Claude Sonnet subagents, run in parallel, wrote the firmware (`fw/`), the golden model and assembler (`sw/metronome/`),
-  the cocotb tests and device models (`test/`), the formal properties (`formal/`) and the scripts. - **Independent authorship is the main separation mechanism.** The golden model's header says it was "written only from
+  the cocotb tests and device models (`test/`), the formal properties (`formal/`) and the scripts.
+- **Independent authorship is the main separation mechanism.** The golden model's header says it was "written only from
   docs/ISA.md (no RTL consulted)". The formal properties say they were "written against docs/ISA.md" with their own
   decode, "independent of the RTL's own decode". The device models in `test/models/` were required (`test/README.md`)
   not to import anything from `sw/` or read the ISA. I could not verify these statements independently; they are what
@@ -21,21 +25,29 @@ run while writing it; results that were still being collected carry a `RESULT` m
   the document itself has not been reviewed by anyone against a real device or an outside specification.
 - **No human review of the RTL, the proofs or the tests is claimed here.**
 
-TODO (repository owner): describe your own part in the project and in the review of this work, in your own words. Do not
-leave this section as written if it is not true.
+## Authors' contribution and review (TO BE WRITTEN BY THE AUTHORS)
+
+*Placeholder.* Arnav Chaturvedi and Surya Vasudev: state here, in your own words, what you decided, what you wrote or
+changed yourselves, and what you reviewed (RTL, proofs, tests, firmware) and how. Do not leave this section as it is if
+the statement "no human review is claimed" above and below is no longer true.
 
 ## What is verified, and how
 
 | Layer | Method | What it covers |
 |---|---|---|
 | Specification | `docs/ISA.md` | Normative. Everything else is measured against it. |
-| Assembler and model | `py -m pytest -q sw/tests` | 42 assembler tests and 99 golden-model tests with hand-derived values. Run while writing this: 42 passed, 99 passed. |
+| Assembler, model, ISA parity | `cd sw && python3 -m unittest discover -s tests` (CI: `verify`, entry `unit`) | 155 tests: 42 assembler, 99 golden model (hand-derived values), 14 parity tests that `isa.sv` and the RTL register decode match `isa.py` and `regs.py`; the same run checks that the generated tables in `docs/ISA.md` are current. |
 | RTL against model | Random lockstep, `scripts/lockstep.py` | Whole-state comparison of 4 lanes every cycle |
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 39 planted RTL bugs, each must be detected |
-| Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` | 12 tasks, most unbounded |
+| Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | cocotb tests against independent bus models | See the table below |
-| Gate level | `test/run.py --gl` | 11 tests on the synthesized netlist |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 78 cocotb tests against independent bus models, see the table in section 5 |
+| Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 31 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
+| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 109 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
+| Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from `scripts/noreset_allowlist.txt` |
+| Lint, coverage | `scripts/lint.sh`, `scripts/coverage.py` (CI: `lint`, `coverage`) | Verilator lint with commented waivers; coverage numbers in [COVERAGE.md](COVERAGE.md) |
+| Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | 6 tests on the synthesized netlist |
+| Gate level, post-layout | Tiny Tapeout `gl_test` job in `gds.yaml` | The template's `test_host` on the post-layout netlist |
 
 ### 1. Golden model
 
@@ -63,8 +75,8 @@ Limits of this check, from the testbench source:
 - The result is only as good as the programs reach the interesting states. The script reports the number of distinct
   instruction variants issued, and the mutation test below measures what the programs can detect.
 
-Result: 64 seeds, 512776 cycles x 4 lanes compared, 99 instruction variants issued, 0 failed. An earlier run of 150 seeds
-(1201842 cycles x 4 lanes) also had 0 failures. Default parameters are 16 seeds of 8000 cycles.
+Result: 64 seeds, 512776 cycles x 4 lanes compared, 99 instruction variants issued, 0 failed. Reproduce:
+`py scripts/lockstep.py --seeds 64 --cycles 8000` (CI job `lockstep`). The default is 16 seeds of 8000 cycles.
 
 The check also compares the full contents of all four memories at the end of every seed, and the host deliberately resets
 lanes in the cycle in which they store, push or signal.
@@ -93,22 +105,23 @@ host traffic were improved until all were caught, so this number measures the fi
 `fifo_props.sv`, `spi_props.sv`) that instantiate it and read internal signals by hierarchical reference. The
 specification-level decode inside the properties is written separately from the RTL's decode.
 
-Last recorded run (`build/formal/*.result`, all current at the time of writing): **12 of 12 tasks PASS**.
+CI job `formal` on `main` (`bash scripts/formal.sh`, ends with `FORMAL_RESULT: PASS`): **12 of 12 tasks PASS**. Times below are
+from that run.
 
 | Task | Mode and depth | What is proved | Time |
 |---|---|---|---|
-| `lane_grid` | prove (k-induction), 8 | An instruction with the `@` bit issues only when `tick \|\| pend`; exactly one tick is consumed per consuming instruction and none otherwise. | 3 s |
-| `lane_late` | prove, 12 | `LATE` soundness and completeness against an independent shadow timer: if `LATE` is clear every `@` event was on its grid slot, in order; `LATE` is set for no other reason. | 6 s |
-| `lane_latek` | **bmc, depth 24** | The same soundness direction (`bad -> late`) with a closed-form check `since == phase + k*PERIOD` (32-bit multiply). Bounded only. | 67 s |
-| `lane_single` | prove, 8 | The issue condition for every opcode, one cycle per instruction, next `pc` for every branch kind, `lr`, fetch concurrent with issue (taken branches cost no cycle), state machine transitions. | 3 s |
-| `lane_out` | prove, 8 | Exact next value of `out`/`oe` for `OUT` (all widths, codings, pair, side), `IN` (CK only), `SETP`/`SETE`, `TGL`; unchanged when nothing issues. | 2 s |
-| `lane_fifo` | prove, 8 | No push when full, no pop when empty; push and pop conditions equal the ISA's (including autopull and its exclusions); `ocnt <= 8`, `icnt <= 7`. | 3 s |
-| `lane_timer` | prove, 8 | Exact next `tcnt`, `acc`, `late`, `now` per ISA 3.1. | 4 s |
-| `lane_cover` | cover, 40 | 15 reachability points (non-vacuity): see below. | 16 s |
-| `fifo_prove` | prove, 14 | A tracked entry is never corrupted or reordered; level equals pushes minus pops; `full`/`empty` exact; push when full and pop when empty are ignored. | 3 s |
+| `lane_grid` | prove (k-induction), 8 | An instruction with the `@` bit issues only when `tick \|\| pend`; exactly one tick is consumed per consuming instruction and none otherwise. | 2 s |
+| `lane_late` | prove, 12 | `LATE` soundness and completeness against an independent shadow timer: if `LATE` is clear every `@` event was on its grid slot, in order; `LATE` is set for no other reason. | 4 s |
+| `lane_latek` | **bmc, depth 24** | The same soundness direction (`bad -> late`) with a closed-form check `since == phase + k*PERIOD` (32-bit multiply). Bounded only. | 49 s |
+| `lane_single` | prove, 8 | The issue condition for every opcode, one cycle per instruction, next `pc` for every branch kind, `lr`, fetch concurrent with issue (taken branches cost no cycle), state machine transitions. | 2 s |
+| `lane_out` | prove, 8 | Exact next value of `out`/`oe` for `OUT` (all widths, codings, pair, side), `IN` (CK only), `SETP`/`SETE`, `TGL`; unchanged when nothing issues. | 1 s |
+| `lane_fifo` | prove, 8 | No push when full, no pop when empty; push and pop conditions equal the ISA's (including autopull and its exclusions); `ocnt <= 8`, `icnt <= 7`. | 2 s |
+| `lane_timer` | prove, 8 | Exact next `tcnt`, `acc`, `late`, `now` per ISA 3.1. | 1 s |
+| `lane_cover` | cover, 40 | 15 reachability points (non-vacuity): see below. | 7 s |
+| `fifo_prove` | prove, 14 | A tracked entry is never corrupted or reordered; level equals pushes minus pops; `full`/`empty` exact; push when full and pop when empty are ignored. | 1 s |
 | `fifo_cover` | cover | 4 points | 1 s |
-| `spi_prove` | prove | `rd_commit` only after a `rd_load`, at most once per load, never while `CS_n` is high; a load outstanding when `CS_n` rises is forgotten. No SCK rate assumed. | 3 s |
-| `spi_cover` | cover | 3 points | 2 s |
+| `spi_prove` | prove | `rd_commit` only after a `rd_load`, at most once per load, never while `CS_n` is high; a load outstanding when `CS_n` rises is forgotten. No SCK rate assumed. | 2 s |
+| `spi_cover` | cover | 3 points | 1 s |
 
 Depths for `fifo_prove` and `spi_prove` are taken from `formal/README.md`; the other depths are from `formal/lane.sby` and
 the engine command lines in the logs (`-t 24` for `lane_latek`).
@@ -145,13 +158,8 @@ events with `LATE` clear, an off-grid `@` setting `LATE`, two ticks available, t
 theirs. Without these, a proof could pass because its premises can never hold.
 
 **Teeth of the proofs.** `python formal/teeth.py` plants one bug at a time in a copy of the RTL (under `build/formal_teeth/`,
-never in `src/`) and requires the named task to fail. The script contains 27 mutants. The agent that wrote the proofs reported
-27/27 caught. The only saved log is from just before the last edit of the script: 26/27, with one closed-form mutant that
-was then replaced. A rerun was not possible, because Windows Smart App Control began to block the
-unsigned SymbiYosys launchers on the development machine. `verify.yaml` runs both `formal.sh` and `teeth.py` on GitHub.
-
-The last local formal run (12/12 PASS) was before the reset fix in `metronome_core.sv`. The files the proofs cover
-(`lane.sv`, `sync_fifo.sv`, `host_spi.sv`) have not changed since that run.
+never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` on `main`
+prints `TEETH: 27/27 mutants caught`.
 
 **Findings.** `formal/README.md` records no RTL bug found by the proofs.
 
@@ -176,10 +184,10 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_bridge.py` | 4: UART to SPI bridge at two speeds, byte-match trigger at two delays | `bridge_*`, `trigger_*` | `models/uart.py`, `models/spi.py` |
 | `test_can.py` | 12: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error | `can` | `models/can.py` |
 
-(Counts are of `async def test_*` functions in the files at the time of writing; other agents were editing `test/` then.)
-The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs everything else. `verify.yaml` has not been run yet.
+(Counts are of `def test_*` functions in the files; they add up to the 78 that CI reports.)
+The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Results: 78 of 78 tests pass on the RTL (19 December 2026), run in parallel groups with `-k`.
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `78 tests, 0 failed`.
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -188,25 +196,33 @@ largest of these and the most likely to share a misreading with the firmware.
 
 ### 6. Gate-level simulation
 
-`test/run.py --gl netlist.v` builds the same tests on a gate-level netlist plus the IHP cell models in `tools/ihp/`. The
-CI job `gl_test` in `.github/workflows/gds.yaml` does this on the Tiny Tapeout netlist after place and route. Locally,
-`scripts/synth.sh` produces a yosys netlist (`build/syn/slow_1p08V_125C/netlist.v`). On that netlist 11 of 11 selected tests
-pass: five host tests (ID, FIFOs, lane reset, output and input routing), WS2812, JTAG IDCODE, SWD registers, UART transmit at
-1 and 3 Mbaud, UART receive at 115200, and USB STALL and recovery. This is a zero-delay simulation of the synthesized
-gates before place and route. The other protocol tests were not run on gates.
+`test/run.py --gl netlist.v` builds the same tests on a gate-level netlist plus the IHP cell models in `tools/ihp/`. Two
+netlists are used.
+
+- **Synthesized netlist, before layout** (`.github/workflows/gl_smoke.yaml`): `scripts/synth.sh` writes
+  `build/syn/slow_1p08V_125C/netlist.v`, then `py test/run.py --smoke --gl <netlist>` runs the six tests listed in `SMOKE`
+  in `test/run.py`: `test_id_version` and `test_pin_routing_inputs` (host), `test_tx_115200` (UART), `test_flash_jedec_read`
+  (SPI), `test_ctrl_1m` (I2C) and `test_bus_reset` (USB). This is a zero-delay simulation. CI job `gl_smoke` passes.
+- **Post-layout netlist** (job `gl_test` in `.github/workflows/gds.yaml`): the Tiny Tapeout flow runs the template test
+  (`test_host`) on the netlist after place and route. It passes.
+
+The other protocol tests were not run on gates.
 
 ### 7. Synthesis estimate
 
-`scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library): chip area 287919.95 um2 for standard cells (SRAM macros
-not counted, about 40 % sequential), ABC delay 7497.68 ps (target 9000 ps; clock period in `src/config.json` is 16.6 ns).
-Pre-layout, no wire load, no SRAM timing: **this is not a timing result**.
+`scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library) is recorded in `scripts/synth_baseline.json`: 287920 um2 of
+standard cells (SRAM macros not counted, 116740 um2 of it sequential, 19683 cells), ABC delay 7497.7 ps (ABC target 9000 ps;
+clock period in `src/config.json` is 16.6 ns). The CI job `synth_gate` fails if area, cell count or delay grow more than 3 %
+over that baseline. Pre-layout, no wire load, no SRAM timing: **this is not a timing result**; for post-layout timing see
+[DESIGN.md](DESIGN.md#8-implementation-numbers).
 
 ## What is NOT verified
 
-- **No place and route has been run locally.** The GDS flow (`gds.yaml`), precheck and gate-level job have not been run.
-  The floorplan (`docs/FLOORPLAN.md`) is arithmetic only: "the arithmetic is checked, place and route has not been run yet".
-- **Timing is pre-layout only:** no static timing analysis with real wires and the SRAM macro timing, no hold check, no
-  clock tree.
+- **Post-layout timing is the Tiny Tapeout flow's own STA** (OpenROAD, three corners, extracted parasitics). It was not
+  cross-checked with a second tool, and the protocol tests were not simulated with back-annotated delays.
+- **Closure at 60 MHz depends on flow settings** (resizer slack margins, post-global-route repair, timing-driven placement,
+  all in `src/config.json`), as explained in [DESIGN.md](DESIGN.md#8-implementation-numbers). Hold slack in the fast corner
+  is only +0.10 ns.
 - **Core wiring is not formal.** `metronome_core.sv` (links, event routing, crossbar, host register file, `ovf` flags,
   IRQ) is covered by the lockstep check (links, events, lane state), by `test_host.py`, and by the protocol tests, but
   by no proof.
@@ -215,6 +231,7 @@ Pre-layout, no wire load, no SRAM timing: **this is not a timing result**.
   `WAIT.T` timeout or a write to the timer registers, `LATE == 0` is not proved to mean "on the grid". ISA.md states the
   guarantee without these conditions.
 - **FIFO stalls are outside the static timing check** (assembler assumption lists) and `lane_latek` is bounded to 24 cycles.
+- **Four unrelated protocols running at once on the four lanes** have not been tested together.
 - **Reset and clock domain behaviour, power, the I/O pad behaviour of open-drain pins and metastability** of the two-flop
   input synchroniser are not simulated or analysed beyond the RTL.
 - **Host SPI beyond clk/8** is not specified or tested. `test_spi.py` uses the host harness setting `spi_div` for it.
@@ -224,16 +241,24 @@ Pre-layout, no wire load, no SRAM timing: **this is not a timing result**.
 
 ## Reproduce
 
+Everything below runs in the dev container (`.devcontainer/`) or on a machine set up as described in the README, and in CI
+on every push (`.github/workflows/verify.yaml` and the others named above).
+
 ```
 . scripts/env.sh
-py -m pytest -q sw/tests
-py scripts/lockstep.py --seeds 16 --cycles 8000
+(cd sw && python3 -m unittest discover -s tests)   # 155 tests
+py test/run.py                                     # 78 protocol tests
+py test/run.py --blocks                            # 31 lane block tests
+py scripts/lockstep.py --seeds 64 --cycles 8000
 py scripts/mutate.py
-scripts/formal.sh
+bash scripts/formal.sh
 py formal/teeth.py
-py test/run.py
-scripts/synth.sh
+py scripts/randinit.py --seeds 3
+bash scripts/structural_check.sh
+bash scripts/lint.sh
+py scripts/coverage.py
+scripts/synth.sh && py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v
 ```
 
-`scripts/formal.sh` ends with `FORMAL_RESULT: PASS|FAIL`, `test/run.py` with `TESTBENCH_RESULT: PASS|FAIL`. Setup
-requirements for a fresh clone (`tools/` is untracked) are in the README.
+`scripts/formal.sh` ends with `FORMAL_RESULT: PASS|FAIL`, `test/run.py` with `TESTBENCH_RESULT: PASS|FAIL`. Tool setup for a
+fresh clone is in the README.

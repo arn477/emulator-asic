@@ -1,6 +1,6 @@
 # Tests: shared conventions
 
-Simulator: Icarus + cocotb 2.x. Clock is 60 MHz (use period 16666 ps rounded to an even number). Top level is `tb` in `test/tb.v`
+Simulator: Icarus + cocotb 2.x (`py test/run.py`, see the README for setup; the component tests in `test/blocks/` run with `py test/run.py --blocks`, and `--gl <netlist>` runs the same tests on a gate-level netlist). Clock is 60 MHz (use period 16666 ps rounded to an even number). Top level is `tb` in `test/tb.v`
 with `ui_in, uo_out, uio_in, uio_out, uio_oe, clk, rst_n, ena` as in the Tiny Tapeout template.
 
 ## `test/harness.py` (shared)
@@ -34,3 +34,5 @@ With open-drain use, 0 wins when both drive. Two opposite push-pull drivers fail
 Independent models of the devices at the other end of the wire. They only use `chip.pin`, `chip.drive`, `chip.pin_change` and cocotb triggers,
 take pin *names* as constructor arguments, check the timing limits of the protocol they model, and raise `AssertionError` on violations.
 They must not import anything from `sw/` or read the ISA: they are the independent reference.
+
+The models have a simulator-free self-test: `python3 test/models/selftest_serial.py` and `python3 test/models/selftest_usb_eth.py` (CI job `verify`, entry `models`).
