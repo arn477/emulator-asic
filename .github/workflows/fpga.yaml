@@ -1,19 +1,41 @@
+# Basys 3 FPGA prototype (fpga/basys3), checks that need no Vivado: Yosys synth_xilinx resource/block-RAM/pin-map check
+# (scripts/fpga_synth.py) and the board self-test run on a simulation of basys3_top (fpga/basys3/sim.py).
+# Replaces the Tiny Tapeout ice40up5k template job (it was disabled and does not apply to this design).
 name: fpga
-
-on:
-  push:
-    # Comment out (or remove) the following line to run the FPGA workflow on every push:
-    branches: none
-  workflow_dispatch:
-
+on: [push, pull_request, workflow_dispatch]
 jobs:
-  fpga:
+  basys3:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - name: checkout repo
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          submodules: recursive
-
-      - name: FPGA bitstream for TT ASIC Sim (ICE40UP5K)
-        uses: TinyTapeout/tt-gds-action/fpga/ice40up5k@ttihp27a
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install Python dependencies (uv.lock)
+        run: uv sync --frozen --group test --python "$(which python)"
+      - name: Install OSS CAD Suite (Icarus, Yosys)
+        run: |
+          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
+          tar -xzf /tmp/suite.tgz -C /tmp
+      - name: Yosys synth_xilinx (xc7a35t capacity, block RAM, XDC pins)
+        run: |
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          . scripts/env.sh
+          py scripts/fpga_synth.py
+      - name: Board self-test on a simulation of basys3_top
+        run: |
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          . scripts/env.sh
+          py fpga/basys3/sim.py
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-fpga
+          path: |
+            build/fpga_synth/*.log
+            build/fpga_synth/*.log.y
+            build/basys3_sim/**/*.log

@@ -189,3 +189,49 @@ async def test_target(dut):
         await target_case(c, hz, 6, 50, cs_setup_ns=200)
     await target_case(c, 1_000_000, 6, 51, queued=3)       # 0xFF filler when the TX FIFO runs dry
     await target_case(c, 1_000_000, 6, 52, queued=0)
+
+
+# ------------------------------------------------------------------ chip as controller and target
+
+async def lane_to_lane(c, hz, n, seed, cs_setup=None):
+    """spi_ctrl on lane 0 against spi_target on lane 1 through the uio pins (the pin level seen by an input is the
+    resolved level, so an output routed to a uio pin loops back). Nothing but the firmware gives the target its CS_n
+    setup time here, and the first reply byte has bit 7 = 0 so that a MISO read before the target drives it shows."""
+    await c.stop(0, 1)
+    await c.reset_lanes(0, 1)
+    ctrl_defs = {} if cs_setup is None else {"CS_SETUP": cs_setup}
+    await c.load_asm(0, "spi_ctrl.asm", SCK_HZ=hz, **ctrl_defs)
+    await c.load_asm(1, "spi_target.asm")
+    await c.route_out("uio0", 0, "d0")      # MOSI
+    await c.route_out("uio1", 0, "d1")      # CS_n
+    await c.route_out("uio2", 0, "ck")      # SCK
+    await c.route_out("uio3", 1, "d0")      # MISO
+    await c.route_in(0, i0="uio3")
+    await c.route_in(1, i0="uio2", i1="uio0", i2="uio1")
+    miso, mosi = rand_bytes(seed, n), rand_bytes(seed + 1, n)
+    miso[0] &= 0x7F
+    await c.send(1, miso)
+    await c.run(1)
+    await c.run(0)
+    await c.cycles(100)
+    await c.send(0, mosi, tag_last=True)
+    got0 = await recv_frame(c, n)
+    got1 = await recv_frame_lane(c, 1, n)
+    assert [b for _, b in got0] == miso, f"{hz} Hz: controller read {[b for _, b in got0]} want {miso}"
+    assert [b for _, b in got1] == mosi, f"{hz} Hz: target read {[b for _, b in got1]} want {mosi}"
+    await c.check_no_late()
+
+
+async def recv_frame_lane(c, lane, n):
+    first = await c.recv(lane, n - 1) if n > 1 else []
+    return [(0, b) for b in first] + await c.recv_tagged(lane, 1)
+
+
+@cocotb.test()
+async def test_ctrl_to_target(dut):
+    """spi_ctrl against spi_target on two lanes, first byte included (the CS_n setup of spi_ctrl is what lets the
+    target present bit 7 in time)."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    for hz in (1_000_000, 2_500_000):      # lane to lane the delays of both lanes add up: 5 MHz is too fast
+        await lane_to_lane(c, hz, 6, 7)

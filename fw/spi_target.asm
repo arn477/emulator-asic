@@ -6,6 +6,11 @@
 ; Defines : none. The firmware follows the master edge by edge with `wait`/`br`, nothing is timed: no `@` and no
 ;           `.period`. MISO changes about 4 cycles after the falling SCK edge and MOSI is sampled about 4 cycles
 ;           after the rising one, so the master's SCK half period should be at least 6 cycles (5 MHz proven; 6 MHz fails).
+; CS setup: bit 7 of the first reply byte is on MISO 10 cycles after CS_n reaches the pad: 2 (input synchroniser) + 1
+;           (`wait`) + 1 (`call`) + 1 (`br txne`) + 1 (`pull`) + 1 (`ret`) + 1 (`out`) + 2 (output register, pad). Before
+;           that MISO idles high. The master must not sample MISO earlier, i.e. CS_n must fall at least 10 cycles (167 ns
+;           at 60 MHz) before its first sample (spi_ctrl.asm: CS_SETUP, 12 cycles by default). The reply byte is not
+;           preloaded while idle because the host may queue it after the lane has started.
 ; FIFO    : TX FIFO (host -> lane): reply bytes in order, one per clocked byte (queue them before the master starts).
 ;           The reply for byte n+1 is taken as soon as byte n has been received, so one reply byte more than the frame
 ;           length is consumed if it is queued. RX FIFO (lane -> host): each received byte; the last byte of a frame
