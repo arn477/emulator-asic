@@ -123,16 +123,16 @@ module fcov;
                 end
                 if (`L.exec && `L.s_bit && !`L.tick_av && !`L.stall) hit(C_STALL, 8);  // @ waiting for a tick
                 // ---- timer / mode conditions
-                if (`L.go && `L.m_track && `L.edge0 && `L.timer_on) hit(C_COND, 0);   // TRACK re-centre
-                if (`L.tick && `L.acc_sum[8])                     hit(C_COND, 1);   // fractional carry tick
-                if (`L.go && `L.pend && !`L.tick)                 hit(C_COND, 2);   // pending tick held
+                if (`L.go && `L.m_track && `L.edge0 && `L.u_timer.timer_on) hit(C_COND, 0);   // TRACK re-centre
+                if (`L.u_timer.tick && `L.u_timer.acc_sum[8])                     hit(C_COND, 1);   // fractional carry tick
+                if (`L.go && `L.pend && !`L.u_timer.tick)                 hit(C_COND, 2);   // pending tick held
                 if (`L.late && !late_q)                           hit(C_COND, 3);   // LATE set
                 if (`L.auto_pull)                                 hit(C_COND, 4);   // automatic pull
                 if (`L.rx_push && `L.is_in)                       hit(C_COND, 5);   // automatic push (IN, APUSH)
-                if (`L.dact && `L.op == isa::OP_DLY && `L.ir[8])  hit(C_COND, 7);   // DLY.T counting
+                if (`L.u_timer.dact && `L.op == isa::OP_DLY && `L.ir[8])  hit(C_COND, 7);   // DLY.T counting
                 if (`L.halted && !halted_q)                       hit(C_COND, 8);   // halted by CTL
                 if (`L.run && !`L.go)                             hit(C_COND, 9);   // run while halted
-                if (`L.exec && `L.s_bit && `L.pend && `L.tick)    hit(C_COND, 10);  // @ issues with tick+pend (late)
+                if (`L.exec && `L.s_bit && `L.pend && `L.u_timer.tick)    hit(C_COND, 10);  // @ issues with tick+pend (late)
                 if (`L.crc != 32'd0)                              hit(C_COND, 11);  // CRC register used
                 for (int b = 0; b < 8; b++) if (`L.mode[b])       hit(C_MODE, b);
                 if (`L.run_len == 3'd7)                           hit(C_COND, 12);  // run counter saturated

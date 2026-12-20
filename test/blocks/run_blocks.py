@@ -36,7 +36,7 @@ def _rtl(*names):
 
 # block -> (toplevel module, source files in compile order)
 BLOCKS = {
-    "lane": ("lane_dut", SRAM_MODEL + _rtl("isa.sv", "lane_mem.sv", "lane.sv")
+    "lane": ("lane_dut", SRAM_MODEL + _rtl("isa.sv", "lane_mem.sv", "lane_alu.sv", "lane_timer.sv", "lane_bitio.sv", "lane.sv")
              + [os.path.join(HERE, "lane", "lane_dut.sv")]),
 }
 

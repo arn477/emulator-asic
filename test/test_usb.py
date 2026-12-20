@@ -157,6 +157,7 @@ async def test_enumeration(dut):
     assert await h.control_read(a, 0, bytes([0x80, 8, 0, 0, 0, 0, 1, 0]), 1) == b"\x01"
     await c.check_no_late()
     report(dut, h, "enumeration")
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -190,6 +191,7 @@ async def test_stall_and_recovery(dut):
     assert r.pid == STALL
     await c.check_no_late()
     report(dut, h, "stall")
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -233,6 +235,7 @@ async def test_address_and_toggles(dut):
     assert (await h.control_read(9, 0, get_desc(0x80, 1, 0, 18), 18))[:2] == b"\x12\x01"
     await c.check_no_late()
     report(dut, h, "address/toggles")
+    await c.check_ran_lanes_known()
 
 
 # ----------------------------------------------------------------------------------------------- bad packets
@@ -317,6 +320,7 @@ async def test_bad_packets(dut):
     await good()
     await c.check_no_late()
     report(dut, h, "bad packets")
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -334,6 +338,7 @@ async def test_bus_reset(dut):
     assert await h.control_read(0, 0, bytes([0x80, 8, 0, 0, 0, 0, 1, 0]), 1) == b"\x00"
     assert await h.in_(0, 1, allow_timeout=True) is None
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # ----------------------------------------------------------------------------------------------- interrupt endpoint
@@ -381,6 +386,7 @@ async def test_interrupt_reports(dut):
     assert await h.in_(a, 2, allow_timeout=True) is None
     await c.check_no_late()
     report(dut, h, "interrupt")
+    await c.check_ran_lanes_known()
 
 
 # ----------------------------------------------------------------------------------------------- bit stuffing
@@ -424,6 +430,7 @@ async def test_stuffing(dut):
     await h.control_read(a, 0, get_desc(0x80, 1, 0, 18), 18)
     await c.check_no_late()
     report(dut, h, "stuffing")
+    await c.check_ran_lanes_known()
 
 
 # ----------------------------------------------------------------------------------------------- clock and jitter
@@ -469,6 +476,7 @@ async def test_clock_tolerance(dut):
                   margin[1], margin[-1])
     assert margin[1] >= 4 and margin[-1] >= 4
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -485,3 +493,4 @@ async def test_jitter_margin(dut):
             break
     dut._log.info("RX jitter margin: passes with +-%d ns uniform jitter on every host edge (bit = 667 ns)", ok)
     assert ok >= 100
+    await c.check_ran_lanes_known()

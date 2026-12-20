@@ -1,0 +1,24 @@
+[tasks]
+corr
+
+[options]
+mode prove
+depth 12
+multiclock off
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i slang
+read_slang --top lane_equiv isa.sv lane_ref.sv lane_alu.sv lane_timer.sv lane_bitio.sv lane.sv lane_equiv.sv
+prep -top lane_equiv
+
+[files]
+../../src/isa.sv
+lane_ref.sv
+../../src/lane_alu.sv
+../../src/lane_timer.sv
+../../src/lane_bitio.sv
+../../src/lane.sv
+lane_equiv.sv

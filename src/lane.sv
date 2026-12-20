@@ -6,6 +6,12 @@
  * instruction, taken branches included, takes one cycle. An instruction with
  * the S bit issues only in a cycle where a timer tick is available. See
  * docs/ISA.md, which is the reference for every rule implemented here.
+ *
+ * lane.sv keeps decode, conditions, issue/stall, the sequencer, the register file, the special-register read,
+ * flags/configuration and the output slots. The rest is split out, all in plain ports:
+ *   lane_timer   tick timer, SYNC phase, period/frac accumulator, pend, now, DLY counter
+ *   lane_bitio   OSR/ISR shifters, CRC, run length, last_bit and the NRZI level (one always_ff, priority order kept)
+ *   lane_alu     the combinational ALU with its single shared adder
  */
 module lane (
     input  wire         clk,
@@ -54,25 +60,20 @@ module lane (
     logic        flag_z;
     logic        flag_c;
     logic [8:0]  lr;
-    logic [7:0]  osr;
-    logic [7:0]  isr;
-    logic [3:0]  ocnt;
-    logic [3:0]  icnt;
-    logic        otag;
-    logic        last_bit;
-    logic        lvl;
-    logic [2:0]  run_len;
-    logic [31:0] crc;
+    logic [7:0]  osr;      // lane_bitio
+    logic [7:0]  isr;      // lane_bitio
+    logic [3:0]  ocnt;     // lane_bitio
+    logic [3:0]  icnt;     // lane_bitio
+    logic        otag;     // lane_bitio
+    logic        last_bit; // lane_bitio
+    logic [2:0]  run_len;  // lane_bitio
+    logic [31:0] crc;      // lane_bitio
     logic [31:0] poly;
-    logic [15:0] period;
-    logic [15:0] tcnt;
-    logic [15:0] now;
-    logic [7:0]  frac;
-    logic [7:0]  acc;
-    logic        pend;
+    logic [15:0] period;   // lane_timer
+    logic [15:0] now;      // lane_timer
+    logic [7:0]  frac;     // lane_timer
+    logic        pend;     // lane_timer
     logic [7:0]  mode;
-    logic        dact;
-    logic [7:0]  dcnt;
     logic        in0_q;
     logic        mem2_load;
     logic [2:0]  mem2_rd;
@@ -143,30 +144,14 @@ module lane (
     assign rb     = r[rb_sel];
 
     // ------------------------------------------------------------------
-    // Timer
+    // Timer (lane_timer), instantiated after issue, which feeds it
     // ------------------------------------------------------------------
-    logic        timer_on;
-    logic        tick;
     logic        tick_av;
     logic        edge0;
     logic        consume;
     logic        wait_timeout;
-    logic [8:0]  acc_sum;
-    logic [15:0] half_m1;
-    logic [17:0] phase_x4;
-    logic [15:0] phase;
-    logic [15:0] phase_m1;
-    assign timer_on = (period != 16'd0);
-    assign tick     = go && timer_on && (tcnt == 16'd0);
-    assign tick_av  = tick || pend;
-    assign edge0    = in[0] ^ in0_q;
-    assign acc_sum  = {1'b0, acc} + {1'b0, frac};
-    assign half_m1  = (period[15:1] == 15'd0) ? 16'd0 : {1'b0, period[15:1]} - 16'd1;
-    assign phase_x4 = {2'b00, period}
-                    + (ir[0] ? {2'b00, period} : 18'd0)
-                    + (ir[1] ? {1'b0, period, 1'b0} : 18'd0);
-    assign phase    = ir[7] ? phase_x4[17:2] : {9'd0, ir[6:0]};
-    assign phase_m1 = (phase == 16'd0) ? 16'd0 : phase - 16'd1;
+    logic        dly_wait;
+    assign edge0 = in[0] ^ in0_q;
 
     // ------------------------------------------------------------------
     // Conditions
@@ -182,101 +167,36 @@ module lane (
     assign cond      = cond_vec[ir[3:0]] ^ ir[4];
 
     // ------------------------------------------------------------------
-    // Output shifter
+    // Output and input shifters, CRC, run length (lane_bitio)
     // ------------------------------------------------------------------
     logic [1:0] sw;
     logic [1:0] slot;
     logic [1:0] code;
     logic       sh_extra;
-    logic       sh_wide;
-    logic [3:0] sh_n;
     assign sw       = ir[1:0];
     assign slot     = ir[3:2];
     assign code     = ir[6:5];
     assign sh_extra = (sw == isa::SW_EXTRA);
-    assign sh_wide  = (sw == isa::SW_2) || (sw == isa::SW_4);
-    assign sh_n     = (sw == isa::SW_2) ? 4'd2 : (sw == isa::SW_4) ? 4'd4 : 4'd1;
 
     logic [3:0] od;
-    logic [7:0] osr_next;
-    logic       obit;
     logic       olevel;
-    always_comb begin
-        case (sw)
-            isa::SW_2: begin
-                od       = {2'b00, m_msb ? osr[7:6] : osr[1:0]};
-                osr_next = m_msb ? {osr[5:0], 2'b00} : {2'b00, osr[7:2]};
-            end
-            isa::SW_4: begin
-                od       = m_msb ? osr[7:4] : osr[3:0];
-                osr_next = m_msb ? {osr[3:0], 4'b0000} : {4'b0000, osr[7:4]};
-            end
-            default: begin
-                od       = {3'b000, m_msb ? osr[7] : osr[0]};
-                osr_next = m_msb ? {osr[6:0], 1'b0} : {1'b0, osr[7:1]};
-            end
-        endcase
-    end
-    assign obit = sh_extra ? !last_bit : od[0];
-    always_comb begin
-        case (code)
-            isa::CODE_RAW:  olevel = obit;
-            isa::CODE_INV:  olevel = !obit;
-            isa::CODE_NRZI: olevel = obit ? out[{1'b0, slot}] : !out[{1'b0, slot}];
-            default:   olevel = obit ? !out[{1'b0, slot}] : out[{1'b0, slot}];
-        endcase
-    end
-
-    // ------------------------------------------------------------------
-    // Input shifter
-    // ------------------------------------------------------------------
-    logic       ix;
-    logic       ibit;
     logic       in_done;
-    logic [3:0] id;
-    logic [4:0] icnt_sum;
     logic [7:0] isr_next;
-    assign ix = in[slot];
-    always_comb begin
-        case (code)
-            isa::CODE_RAW:  ibit = ix;
-            isa::CODE_INV:  ibit = !ix;
-            isa::CODE_NRZI: ibit = (ix == lvl);
-            default:   ibit = (ix != lvl);
-        endcase
-    end
-    assign id       = in ^ {4{code == isa::CODE_INV}};
-    assign icnt_sum = {1'b0, icnt} + {1'b0, sh_n};
-    assign in_done  = (icnt_sum >= 5'd8);
-    always_comb begin
-        case (sw)
-            isa::SW_2:    isr_next = m_msb ? {isr[5:0], id[1:0]} : {id[1:0], isr[7:2]};
-            isa::SW_4:    isr_next = m_msb ? {isr[3:0], id}      : {id, isr[7:4]};
-            default: isr_next = m_msb ? {isr[6:0], ibit}    : {ibit, isr[7:1]};
-        endcase
-    end
-
-    // ------------------------------------------------------------------
-    // CRC and run length, fed with the logical bit of IN or OUT
-    // ------------------------------------------------------------------
-    logic        sbit;
-    logic        run_hit;
-    logic [31:0] crc_next;
-    logic [2:0]  run_next;
-    assign sbit     = is_out ? obit : ibit;
-    assign crc_next = {1'b0, crc[31:1]} ^ ((crc[0] ^ sbit) ? poly : 32'd0);
-    assign run_hit  = m_same ? (sbit == last_bit) : sbit;
-    assign run_next = !run_hit          ? {2'b00, m_same}
-                    : (run_len == 3'd7) ? 3'd7
-                    :                     run_len + 3'd1;
+    logic       auto_pull;
+    lane_bitio u_bitio (
+        .clk(clk), .rst(rst), .issue(issue),
+        .is_out(is_out), .is_in(is_in), .is_mts(is_mts),
+        .ms_pull(ms_pull), .ms_push(ms_push), .ms_ctl(ms_ctl), .sh_extra(sh_extra), .auto_pull(auto_pull),
+        .ir_lo(ir[3:0]), .ir_hi(ir[8:5]), .in(in), .out_cur(out[{1'b0, slot}]),
+        .m_msb(m_msb), .m_same(m_same), .poly(poly), .ra(ra), .tx_head(tx_head),
+        .osr(osr), .ocnt(ocnt), .otag(otag), .isr(isr), .icnt(icnt),
+        .last_bit(last_bit), .run_len(run_len), .crc(crc),
+        .od(od), .olevel(olevel), .in_done(in_done), .isr_next(isr_next)
+    );
 
     // ------------------------------------------------------------------
     // Issue
     // ------------------------------------------------------------------
-    logic [7:0] dly_start;
-    logic [7:0] dly_left;
-    assign dly_start    = dact ? dcnt : (ir[7:0] == 8'd0) ? 8'd1 : ir[7:0];
-    assign dly_left     = dly_start - {7'd0, !ir[8] || tick_av};
     assign wait_timeout = (op == isa::OP_WAIT) && ir[5] && !ir[11] && !cond && tick_av;
 
     always_comb begin
@@ -284,7 +204,7 @@ module lane (
             isa::OP_OUT:  stall = !sh_extra && (ocnt == 4'd0);
             isa::OP_IN:   stall = !sh_extra && m_apush && in_done && rx_full;
             isa::OP_WAIT: stall = !cond && !wait_timeout;
-            isa::OP_DLY:  stall = (dly_left != 8'd0);
+            isa::OP_DLY:  stall = dly_wait;
             isa::OP_MISC: stall = ((ms_pull || ms_pop) && tx_empty)
                              || ((ms_push || ms_psh) && rx_full);
             default: stall = 1'b0;
@@ -295,63 +215,21 @@ module lane (
                      || (exec && (op == isa::OP_DLY) && ir[8] && tick_av);
 
     // ------------------------------------------------------------------
-    // ALU
+    // ALU (lane_alu)
     // ------------------------------------------------------------------
     logic [3:0]  fn;
     logic        fn_valid;
-    logic        alu_sub;
     logic        alu_cout;
     logic        alu_c;
     logic        alu_c_en;
-    logic [15:0] alu_b;
     logic [15:0] alu_sum;
     logic [15:0] alu_res;
     assign fn       = ir[9:6];
     assign fn_valid = (fn[3:1] != 3'b111);
-    always_comb begin
-        alu_sub = 1'b0;
-        case (op)
-            isa::OP_DJNZ: alu_b = 16'hFFFF;
-            isa::OP_ADDI: alu_b = {{8{ir[7]}}, ir[7:0]};
-            isa::OP_CMPI: begin
-                alu_b   = {8'd0, ir[7:0]};
-                alu_sub = 1'b1;
-            end
-            default: begin
-                alu_b   = rb;
-                alu_sub = (fn != isa::FN_ADD);
-            end
-        endcase
-    end
-    assign {alu_cout, alu_sum} = {1'b0, ra} + {1'b0, alu_b ^ {16{alu_sub}}} + {16'd0, alu_sub};
-
-    always_comb begin
-        alu_c    = alu_cout;
-        alu_c_en = 1'b0;
-        case (fn)
-            isa::FN_ADD, isa::FN_SUB, isa::FN_CMP: begin
-                alu_res  = alu_sum;
-                alu_c_en = 1'b1;
-            end
-            isa::FN_AND, isa::FN_TST: alu_res = ra & rb;
-            isa::FN_OR:          alu_res = ra | rb;
-            isa::FN_XOR:         alu_res = ra ^ rb;
-            isa::FN_SHL, isa::FN_SHLB: begin
-                alu_res  = {rb[14:0], (fn == isa::FN_SHLB) && last_bit};
-                alu_c    = rb[15];
-                alu_c_en = 1'b1;
-            end
-            isa::FN_SHR: begin
-                alu_res  = {1'b0, rb[15:1]};
-                alu_c    = rb[0];
-                alu_c_en = 1'b1;
-            end
-            isa::FN_NOT:  alu_res = ~rb;
-            isa::FN_SWAP: alu_res = {rb[7:0], rb[15:8]};
-            isa::FN_REV:  alu_res = {8'd0, rb[0], rb[1], rb[2], rb[3], rb[4], rb[5], rb[6], rb[7]};
-            default: alu_res = rb;
-        endcase
-    end
+    lane_alu u_alu (
+        .op(op), .fn(fn), .imm(ir[7:0]), .ra(ra), .rb(rb), .last_bit(last_bit),
+        .sum(alu_sum), .cout(alu_cout), .res(alu_res), .c(alu_c), .c_en(alu_c_en)
+    );
 
     // ------------------------------------------------------------------
     // Special register read
@@ -409,7 +287,6 @@ module lane (
     // ------------------------------------------------------------------
     // FIFO side and events
     // ------------------------------------------------------------------
-    logic auto_pull;
     logic osr_claimed;
     assign osr_claimed = (state == isa::ST_EXEC)
                          && (ms_pull || ms_pop || (is_mts && (ir[3:0] == isa::SR_OSR)));
@@ -502,49 +379,12 @@ module lane (
         end
     end
 
-    // ------------------------------------------------------------------
-    // Timer registers and delay counter
-    // ------------------------------------------------------------------
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            period <= 16'd0;
-            frac   <= 8'd0;
-            tcnt   <= 16'd0;
-            acc    <= 8'd0;
-            pend   <= 1'b0;
-            now    <= 16'd0;
-        end else if (go) begin
-            now <= now + 16'd1;
-            if (issue && ms_sync) begin
-                tcnt <= phase_m1;
-                acc  <= 8'd0;
-                pend <= 1'b0;
-            end else begin
-                pend <= consume ? (pend && tick) : tick_av;
-                if (m_track && edge0 && timer_on) begin
-                    tcnt <= half_m1;
-                    acc  <= 8'd0;
-                end else if (tick) begin
-                    tcnt <= period - 16'd1 + {15'd0, acc_sum[8]};
-                    acc  <= acc_sum[7:0];
-                end else if (timer_on) begin
-                    tcnt <= tcnt - 16'd1;
-                end
-            end
-            if (issue && is_mts && (ir[3:0] == isa::SR_PERIOD)) period <= ra;
-            if (issue && is_mts && (ir[3:0] == isa::SR_FRAC))   frac   <= ra[7:0];
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            dact <= 1'b0;
-            dcnt <= 8'd0;
-        end else if (exec && (op == isa::OP_DLY)) begin
-            dact <= (dly_left != 8'd0);
-            dcnt <= dly_left;
-        end
-    end
+    lane_timer u_timer (
+        .clk(clk), .rst(rst), .go(go), .ir(ir[8:0]), .ra(ra),
+        .sync(issue && ms_sync), .mts(issue && is_mts), .consume(consume), .edge0(edge0), .m_track(m_track),
+        .dly_exec(exec && (op == isa::OP_DLY)),
+        .tick_av(tick_av), .pend(pend), .period(period), .frac(frac), .now(now), .dly_wait(dly_wait)
+    );
 
     // ------------------------------------------------------------------
     // Sticky flags
@@ -593,68 +433,6 @@ module lane (
             if (is_mts && (ir[3:0] == isa::SR_MODE))      mode        <= ra[7:0];
             if (is_mts && (ir[3:0] == isa::SR_POLYL))     poly[15:0]  <= ra;
             if (is_mts && (ir[3:0] == isa::SR_POLYH))     poly[31:16] <= ra;
-        end
-    end
-
-    // ------------------------------------------------------------------
-    // Shift registers, CRC, run length. Later assignments win.
-    // ------------------------------------------------------------------
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            osr      <= 8'd0;
-            ocnt     <= 4'd0;
-            otag     <= 1'b0;
-            isr      <= 8'd0;
-            icnt     <= 4'd0;
-            last_bit <= 1'b0;
-            lvl      <= 1'b0;
-            run_len  <= 3'd0;
-            crc      <= 32'd0;
-        end else begin
-            if (issue && (is_out || is_in)) begin
-                last_bit <= !sh_wide ? sbit : is_out ? od[0] : id[0];
-                if (!sh_wide && ir[8]) crc     <= crc_next;
-                if (!sh_wide && ir[7]) run_len <= run_next;
-            end
-            if (issue && is_out && !sh_extra) begin
-                osr  <= osr_next;
-                ocnt <= (ocnt <= sh_n) ? 4'd0 : ocnt - sh_n;
-            end
-            if (issue && is_in && !sh_wide) lvl <= ix;
-            if (issue && is_in && !sh_extra) begin
-                isr  <= isr_next;
-                icnt <= in_done ? 4'd0 : icnt_sum[3:0];
-            end
-            if (issue && ms_push) icnt <= 4'd0;
-            if (issue && ms_ctl && ir[5]) begin
-                isr     <= 8'd0;
-                icnt    <= 4'd0;
-                run_len <= 3'd0;
-            end
-            if (issue && ms_ctl && ir[6]) crc <= 32'hFFFF_FFFF;
-            if (issue && is_mts) begin
-                case (ir[3:0])
-                    isa::SR_CRCL: crc[15:0]  <= ra;
-                    isa::SR_CRCH: crc[31:16] <= ra;
-                    isa::SR_ISR:  isr        <= ra[7:0];
-                    isa::SR_OSR: begin
-                        osr  <= ra[7:0];
-                        ocnt <= 4'd8;
-                        otag <= ra[8];
-                    end
-                    isa::SR_CNT: begin
-                        ocnt    <= ra[3:0];
-                        icnt    <= ra[7:4];
-                        run_len <= ra[10:8];
-                    end
-                    default: ;
-                endcase
-            end
-            if (auto_pull || (issue && ms_pull)) begin
-                osr  <= tx_head[7:0];
-                ocnt <= 4'd8;
-                otag <= tx_head[8];
-            end
         end
     end
 

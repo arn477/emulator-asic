@@ -194,7 +194,7 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
 | I2C target (24C02-like) | `i2c_target.asm` | 1 | 94 | `test_i2c.py` | 100 kHz, 400 kHz, 1 MHz |
 | USB 1.1 low speed HID mouse | `usb_ls_device.asm` | 1 | 503 | `test_usb.py` | 1.5 Mbit/s |
-| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes (a 756-byte frame is sent and a 757-byte one dropped, `test_tx_largest_default_buffer`) |
+| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes; a 756-byte frame is sent and a 757-byte one dropped (`test_tx_largest_default_buffer`). The host must zero the frame buffer, words BUF+4..511, when it loads the program (`fw/eth_tx.asm`, "HOST INTERFACE: LOAD") |
 | 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 63 + 109 | `test_ethernet.py` | 10 Mbit/s; frames received at ±7 ns edge jitter and ±100 ppm (`test_rx_jitter_margin`; larger jitter was not tried), frames up to 796 bytes (`test_rx_frames`) |
 | JTAG | `jtag.asm` | 1 | 59 | `test_debug.py` | TCK up to 10 MHz (`HALF=3`) |
 | SWD | `swd.asm` | 1 | 208 | `test_debug.py` | 7.5 MHz (`HALF=4`) |
@@ -204,8 +204,8 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | DMX512-A controller | `dmx512.asm` | 1 | 38 | `test_dmx512.py` | 250 kbaud, break 100 us, MAB 16 us, packets of any length up to 513 bytes (the 513-byte packet is exercised only in the sigrok scenario; the cocotb tests use up to 101), padded to the 1204 us minimum; [walkthrough](docs/NEW_PROTOCOL.md) |
 | CAN 2.0A node | `can.asm` | 1 | 480 | `test_can.py`, `sw/tests/test_can_fetch.py` (prefetch byte-spacing sweeps on the golden model) | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
-All 101 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-91 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
+All 102 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
+92 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
 loop is bounded (`.bound`). The next-frame prefetch is split into a header part and data parts, each inside one tick interval of the
 intermission and no pop inside a tick window waits for the host, so every `@` has non-negative slack at all supported rates. The cost: with 5 or 6 data bytes the next SOF can start up to 0.5 bit after the 3-bit intermission, and with 7 or 8 bytes it waits for the host to push them (the TX FIFO holds 8 entries); CAN only fixes a minimum intermission.
@@ -227,7 +227,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 
 | Path | Contents |
 |---|---|
-| `src/` | RTL: `isa.sv` (package), `lane.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
+| `src/` | RTL: `isa.sv` (package), `lane.sv` (decode, issue, sequencer, register file, flags, output slots) with its three parts `lane_timer.sv`, `lane_bitio.sv` and `lane_alu.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
 | `sw/metronome/` | Toolchain (the `metronome` Python package): `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `model.py` golden model, `isa.py` encodings, `regs.py` host register map, `gen_docs.py` (generates the tables in `docs/ISA.md`) |
 | `fw/` | Example firmware, one `.asm` file per lane program |
 | `docs/` | `ISA.md` (normative spec), `ASM.md`, `NEW_PROTOCOL.md` (how to add a protocol), `DESIGN.md`, `PIO_COMPARISON.md` (lane versus RP2040/RP2350 PIO, with the gaps), `FLOORPLAN.md`, `info.md` (TT datasheet) |
@@ -287,7 +287,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   setup or hold below a floor, or LVS, power-grid or IR-drop (VPWR or VGND) failure, so tool drift cannot erase this unnoticed.
   The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
 - **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 56.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
-  (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
+  (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 286868 um2 of standard
   cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.
 - **No silicon and no real-device test.** All protocol tests run against Python models of the other end, written for
   this project. Passing them does not show interoperability with real devices.

@@ -12,6 +12,6 @@ lint_off -rule UNUSEDSIGNAL -file "*/metronome_core.sv" -match "Bits of signal a
 // (it only means "open drain" on the bidirectional UIO pins). Same 8-bit register layout for both groups.
 lint_off -rule UNUSEDSIGNAL -file "*/metronome_core.sv" -match "Bits of signal are not used: 'cfg'[6]"
 
-// lane.sv: phase_x4 = period*4 + fraction scaling; only bits [17:2] are used (the /4 of the shift is done by
+// lane_timer.sv: phase_x4 = period*4 + fraction scaling; only bits [17:2] are used (the /4 of the shift is done by
 // slicing). The two low bits are dropped by design.
-lint_off -rule UNUSEDSIGNAL -file "*/lane.sv" -match "Bits of signal are not used: 'phase_x4'[1:0]"
+lint_off -rule UNUSEDSIGNAL -file "*/lane_timer.sv" -match "Bits of signal are not used: 'phase_x4'[1:0]"

@@ -43,6 +43,7 @@ async def tx_case(c, baud, n, seed, tol_pct=4.0):
     c.dut._log.info(rx.report())
     assert got == data, f"TX {baud}: sent {data} got {got}"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 async def rx_start(c, fw, baud, ppm=0, jitter_ns=0, seed=1, **defines):
@@ -64,6 +65,7 @@ async def rx_case(c, baud, n, seed, ppm=0, jitter_ns=0, gap_bits=0, track=0):
     assert [b for _, b in got] == data, f"RX {baud} ppm {ppm} track {track}: sent {data} got {[b for _, b in got]}"
     assert all(t == 0 for t, _ in got), f"unexpected framing error tags {got}"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ TX
@@ -83,6 +85,7 @@ async def test_tx_1M_3M(dut):
     c = await new_chip(dut)
     await tx_case(c, 1_000_000, 32, 3)
     await tx_case(c, 3_000_000, 32, 4)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -91,6 +94,7 @@ async def test_tx_fast(dut):
     c = await new_chip(dut)
     for baud, seed in ((10_000_000, 5), (12_000_000, 6), (15_000_000, 7)):
         await tx_case(c, baud, 16, seed)
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ RX
@@ -111,6 +115,7 @@ async def test_rx_115200_ppm(dut):
     c = await new_chip(dut)
     for ppm, track in ((20000, 0), (-20000, 1)):
         await rx_case(c, 115200, 5, 13, ppm=ppm, jitter_ns=400, track=track)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -124,6 +129,7 @@ async def test_rx_1M_3M(dut):
     await rx_case(c, 7_500_000, 6, 19, track=1)        # fastest with it
     for ppm, track in ((20000, 1), (-20000, 1)):
         await rx_case(c, 3_000_000, 8, 17, ppm=ppm, jitter_ns=8, track=track)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -145,6 +151,7 @@ async def test_rx_framing(dut):
     got = await c.recv_tagged(0, 6)
     assert got == [(0, 0x3C), (0, 0x96), (1, 0x00), (1, 0xA5), (0, 0xC3), (0, 0x01)], got
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # ------------------------------------------------------------------ auto baud
@@ -165,6 +172,7 @@ async def autobaud_case(c, baud, n, seed, ppm=0, jitter_ns=0, pmin=20, track=0, 
     assert [t for t, _ in got] == [0] * (3 + n)
     assert [b for _, b in got[3:]] == data, f"autobaud {baud}: sent {data} got {got[3:]}"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -174,3 +182,4 @@ async def test_autobaud(dut):
     await autobaud_case(c, 115200, 5, 22)
     await autobaud_case(c, 1_000_000, 8, 23, ppm=15000, gap_bits=30)
     await autobaud_case(c, 3_000_000, 8, 24, ppm=15000, track=1, gap_bits=60)
+    await c.check_ran_lanes_known()

@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "sw"))
 from metronome.asm import assemble  # noqa: E402
+from metronome.hostiface import eth_tx_zero_region  # noqa: E402
 
 # Host registers (docs/ISA.md section 7). BOARD is answered by the FPGA, not by the chip.
 ID, VERSION, RUN, LRST, FAULT, MEMLANE, MEMADRL, MEMDATA, SRC, STATE = 0, 1, 2, 3, 4, 8, 9, 0x0B, 0x0C, 0x0E
@@ -290,6 +291,8 @@ def test_ethernet(b):
     b.load_asm(1, "eth_rx_buf.asm")
     b.load_asm(0, "eth_rx.asm")
     b.load_asm(2, "eth_tx.asm")
+    base, n = eth_tx_zero_region()  # host interface of eth_tx.asm: the host zeroes the frame buffer
+    b.write_mem(2, [0] * n, base)
     b.route_out("uio0", 2, "d0")
     b.route_in(0, "uio0")
     b.write(SRC, 0x40)  # lane 1 is fed by lane 0

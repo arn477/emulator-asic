@@ -115,6 +115,7 @@ class VcdRecorder:
 class Chip:
     def __init__(self, dut):
         self.dut = dut
+        self._ran = set()  # lanes the test has started (check_ran_lanes_known)
         self.spi_div = 10  # SCK = clk / spi_div (must be >= 8)
         self.cs_gap = 4  # idle clocks after CS_n goes high
         self._spi = {"sck": 0, "mosi": 0, "csn": 1}
@@ -339,6 +340,7 @@ class Chip:
         await self.write(R_RUN, (cur | m) if on else (cur & ~m))
 
     async def run(self, *lanes):
+        self._ran.update(lanes)
         await self._set_run(lanes, True)
 
     async def stop(self, *lanes):
@@ -364,6 +366,10 @@ class Chip:
             await self.write(R_MEMDATA, *data[i:i + 64])
         if reset:
             await self.reset_lanes(lane)
+
+    async def zero_mem(self, lane, base, n):
+        """Writes n zero words from word address base (stops the lane first). SRAM powers up with random contents."""
+        await self.load(lane, [0] * n, base)
 
     async def read_mem(self, lane, n, base=0):
         """Reads n words of a lane's memory (stops the lane first)."""
@@ -492,6 +498,31 @@ class Chip:
             await self.cycles(20)
             waited += 20 + 250
         return out
+
+    def lane_unknown_regs(self, lane):
+        """Names of the lane's state registers (r0..r7, osr, otag, isr, ...) that hold X or Z right now.
+
+        RTL simulation only: a gate-level netlist has no such hierarchy and the check returns []. A firmware that
+        leaves a register or the OSR/ISR loaded from RAM it never wrote has a value that no pin may depend on, but a
+        gate-level run can turn it into an X on a pin depending on how the logic is mapped, so it is kept out of the state.
+        """
+        try:
+            ln = self.dut.user_project.u_core.lanes[lane].u_lane
+            regs = [("r%d" % i, ln.r[i]) for i in range(8)]
+            regs += [(n, getattr(ln, n)) for n in ("osr", "otag", "isr", "icnt", "ocnt", "last_bit", "run_len", "crc",
+                                                    "lr", "flag_z", "flag_c")]
+        except AttributeError:
+            return []
+        return [n for n, h in regs if not h.value.is_resolvable]
+
+    async def check_lane_state_known(self, lane):
+        bad = self.lane_unknown_regs(lane)
+        assert not bad, f"lane {lane} holds X/Z in {bad}: its firmware used RAM it never wrote"
+
+    async def check_ran_lanes_known(self):
+        """check_lane_state_known for every lane the test started: no lane may end a test holding X/Z."""
+        for lane in sorted(self._ran):
+            await self.check_lane_state_known(lane)
 
     async def check_no_late(self):
         f = await self.read1(R_FAULT)

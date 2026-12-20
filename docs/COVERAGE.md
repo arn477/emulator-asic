@@ -5,8 +5,8 @@ All numbers come from `scripts/coverage.py` (one command, about 4 minutes on an 
 CI runs it in `.github/workflows/coverage.yaml` (the coverage values are informational and uploaded as an artifact; the
 job fails if any lockstep seed or cocotb test fails).
 The figures below are from one run of `scripts/coverage.py` with the CI parameters (64 seeds x 8000 cycles, plus the whole
-cocotb protocol suite: 101 tests in 12 modules on both simulators, all passing and every lockstep seed matching the model) on
-the branch that added the lockstep replay and the failure exit code (base commit 3e304fe of `main`). They are a snapshot of
+cocotb protocol suite: 102 tests in 12 modules on both simulators, all passing and every lockstep seed matching the model) on
+the branch that split `lane.sv` into four modules (`lane-split`, base commit c0dba26 of `main`). They are a snapshot of
 that commit's suite, not a gate: re-run the script to refresh them whenever the tests or the RTL change.
 
 ## Method
@@ -39,16 +39,22 @@ bins count is the stimulus, though: cocotb tests check only what their authors a
 | Module | Line points | Toggle points |
 |---|---|---|
 | host_spi | 16/16 (100%) | 144/146 (98.6%) |
-| lane (4 instances) | 199/199 (100%) | 1653/1678 (98.5%) |
+| lane (4 instances) | 116/116 (100%) | 1261/1268 (99.4%) |
+| lane_alu (4 instances) | 16/16 (100%) | 202/202 (100%) |
+| lane_bitio (4 instances) | 49/49 (100%) | 452/454 (99.6%) |
+| lane_timer (4 instances) | 18/18 (100%) | 386/406 (95.1%) |
 | lane_mem | 3/3 | 154/154 |
 | metronome_core | 64/64 (100%) | 2351/2518 (93.4%) |
 | sync_fifo (8 instances) | 13/13 | 216/216 |
 | tt_um_metronome | 1/1 | 87/90 (96.7%) |
-| **Total** | **296/296 (100%)** | **4605/4802 (95.9%)** |
+| **Total** | **296/296 (100%)** | **5253/5454 (96.3%)** |
 
-Per source: lockstep alone 281/296 line (94.9%), 3965/4802 toggle (82.6%); cocotb alone 294/296 line (99.3%),
-4174/4802 toggle (86.9%). Lockstep misses 15 line points, all in the SPI block and the host-register decode that it bypasses;
-cocotb misses 2 in `lane` (see below). Neither source alone covers everything.
+Per source: lockstep alone 281/296 line (94.9%), 4597/5454 toggle (84.3%); cocotb alone 294/296 line (99.3%),
+4800/5454 toggle (88.0%). Lockstep misses 15 line points, all in the SPI block and the host-register decode that it bypasses;
+cocotb misses 2 in `lane` (see below).
+The lane split changed the toggle totals, not the tested behaviour: a signal that crosses a module boundary is a toggle point in
+both modules, so the denominator grew from 4802 to 5454. The line points (296) and the functional bins (432 of 437, the same five
+unhit) are unchanged. Neither source alone covers everything.
 
 100% line coverage is a statement about reachability of code, not about correctness. It says nothing about
 combinations of conditions (expression coverage was not measured) or about values.
@@ -104,14 +110,14 @@ Code, line points: none are uncovered in the union. cocotb alone misses 2 lane p
 `host_spi` / `metronome_core` (the forced host path). Lanes are cross-checked against the model, but the SPI shifter is
 only exercised by hand-written cocotb tests, which is the weaker of the two checks.
 
-Toggle points never hit in the union (197 of 4802), from `build/coverage/uncovered.txt`:
+Toggle points never hit in the union (201 of 5454), from `build/coverage/uncovered.txt`:
 
 * `metronome_core`: bits of the output-pin config registers and the slot/value muxes that never change
   (`uio_cfg`, `uo_cfg`, `slot_v`, `slot_oe`: about 12 points per signal group). Not every pin config byte value is
   written; some pin/lane/slot combinations are never routed. `in_src` and one `uo` pin bit also never toggle.
-* `lane`: a few bits of `period`, `half_m1`, `phase`, `phase_m1`, `phase_x4` (probably the upper bits of the 16-bit period: the
+* `lane_timer` (and `period` in `lane`): a few bits of `period`, `half_m1`, `phase`, `phase_m1`, `phase_x4` (probably the upper bits of the 16-bit period: the
   report names the signal, not the bit position, so check `build/coverage/annotated/` before relying on this), two `lane_id` bits (the
-  id is a constant per instance, so a point per direction is unreachable by design) and one `sh_n` bit.
+  id is a constant per instance, so a point per direction is unreachable by design) and one `sh_n` bit (`lane_bitio`).
 * `tt_um_metronome`: `ena` never goes low and one `uo_out` bit never toggles. `ena` low is an unreachable point
   for this design.
 * `host_spi`: one bit of `addr` in one direction.
@@ -135,4 +141,4 @@ real toggle number is somewhat higher than 95.9%. Nothing was excluded, to keep 
 `scripts/lint.sh` runs `verilator --lint-only -Wall` (under 1 s). Real findings: none. Four warnings are waived in
 `scripts/lint_waivers.vlt`, each with a comment: `DECLFILENAME` for the SRAM black-box file, and three
 `UNUSEDSIGNAL` for bits that are deliberately not used (`sel_pc[8]`, bit 6 of the `uo` pin config byte which is only
-defined for `uio`, and the two fraction bits of `phase_x4`).
+defined for `uio`, and the two fraction bits of `phase_x4`, now in `lane_timer.sv`).

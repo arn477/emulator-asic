@@ -88,6 +88,7 @@ async def test_jtag_idcode(dut):
     assert tap.state == "RTI"
     assert tap.min_period_ns is not None and 99 <= tap.min_period_ns <= 101, tap.min_period_ns  # 10 MHz
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -134,6 +135,7 @@ async def test_jtag_scan_bypass(dut):
 
     assert tap.state == "RTI"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 # =============================================================== SWD
@@ -230,6 +232,7 @@ async def test_swd_dpidr_and_registers(dut):
     assert tgt.core.state == "idle"
     assert tgt.min_period_ns is not None and tgt.min_period_ns >= 130, tgt.min_period_ns  # HALF = 4: 133 ns
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -261,3 +264,4 @@ async def test_swd_wait_fault_and_line_reset(dut):
     assert (ack, dpidr, ok) == (1, 0x2BA01477, True)
     assert await h.write(0, 0x8, rng.getrandbits(32)) == 1
     await c.check_no_late()
+    await c.check_ran_lanes_known()

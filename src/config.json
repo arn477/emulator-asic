@@ -210,6 +210,9 @@
   "MAX_FANOUT_CONSTRAINT": 8,
   "ANTENNA_DIODE_FANOUT_RESERVE": 1,
 
+  "//": "Maximum rounds of the post-route antenna repair loop (LibreLane default 3); it stops early when clean. See docs/DESIGN.md.",
+  "DRT_ANTENNA_REPAIR_ITERS": 8,
+
   "//": "The flow's checkers only looked at one corner for setup and none for max slew / max cap (they were",
   "//": "warnings). Fail on a violation in any corner.",
   "SETUP_VIOLATION_CORNERS": ["*"],

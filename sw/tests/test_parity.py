@@ -59,7 +59,7 @@ SV_OMITTED = {
     "FN_": {"mov"},                      # 0 is MOV
     "CC_": set(isa.COND) - {"evt"},      # only the event flag is named in the RTL
     "SW_": {"1"},                        # 0 is one bit
-    "CODE_": {"nrzm"},                   # lane.sv reaches NRZ-M through `default:`
+    "CODE_": {"nrzm"},                   # lane_bitio.sv reaches NRZ-M through `default:`
 }
 
 

@@ -205,6 +205,7 @@ async def ctrl_vs_eeprom(dut, name, stretch_ns):
     await scenario(ctrl, ref, rng, between=stretch)
     assert bytes(ee.mem) == bytes(ref.mem), "EEPROM contents differ from the reference"
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -271,6 +272,7 @@ async def target_vs_model(dut, name, full=True):
     ctl = I2cController(c, SCL, SDA, mode=sp["mode"], hz=sp["hz"])
     await setup_target(c, mem)
     await target_scenario(c, ctl, RefEeprom(mem), rng, full=full)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -306,6 +308,10 @@ async def both(dut, name):
     await scenario(ctrl, ref, rng)
     await check_windows(c, 1, ref)
     await c.check_no_late()
+    # No check_ran_lanes_known() here, on purpose (open issue, found by that guard): the target's fetch (fw/i2c_target.asm,
+    # `ld r4, [r1]`) prefetches the byte after the one just sent. The scenario ends with the pointer one past a loaded
+    # window (0x104 at 400k, window 0x00..0x03), which the host never wrote, so the lane ends with r4, osr and otag unknown. No pin depends
+    # on it here (the controller never reads a fifth byte); a master that did would read what the SRAM powered up with.
 
 
 @cocotb.test()

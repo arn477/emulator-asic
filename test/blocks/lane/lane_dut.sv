@@ -110,18 +110,18 @@ module lane_dut (
     assign dbg_isr    = u_lane.isr;
     assign dbg_icnt   = u_lane.icnt;
     assign dbg_bit    = u_lane.last_bit;
-    assign dbg_lvl    = u_lane.lvl;
+    assign dbg_lvl    = u_lane.u_bitio.lvl;
     assign dbg_run    = u_lane.run_len;
     assign dbg_crc    = u_lane.crc;
     assign dbg_poly   = u_lane.poly;
     assign dbg_period = u_lane.period;
     assign dbg_frac   = u_lane.frac;
-    assign dbg_tcnt   = u_lane.tcnt;
-    assign dbg_acc    = u_lane.acc;
+    assign dbg_tcnt   = u_lane.u_timer.tcnt;
+    assign dbg_acc    = u_lane.u_timer.acc;
     assign dbg_pend   = u_lane.pend;
     assign dbg_mode   = u_lane.mode;
-    assign dbg_dact   = u_lane.dact;
-    assign dbg_dcnt   = u_lane.dcnt;
+    assign dbg_dact   = u_lane.u_timer.dact;
+    assign dbg_dcnt   = u_lane.u_timer.dcnt;
     assign dbg_now    = u_lane.now;
 
 endmodule

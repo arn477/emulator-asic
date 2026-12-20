@@ -14,6 +14,7 @@ import cocotb
 from cocotb.triggers import Timer
 
 from harness import CLK_PS, Chip, R_SRC0
+from metronome.hostiface import eth_tx_zero_region  # the board helper zeroes the same region
 from models import eth10
 from models.eth10 import (Eth10Receiver, Eth10Transmitter, append_fcs, eth_fcs, parse_udp_frame, udp_frame)
 
@@ -36,6 +37,10 @@ async def new_chip(dut):
 
 async def setup_tx(c, **defines):
     await c.load_asm(TX, "eth_tx.asm", reset=True, **defines)
+    # Host interface of eth_tx.asm: the frame buffer (words BUF+4 .. 511) starts out zero. The send loop prefetches the
+    # word after the one it is sending, so at the end of a frame it reads the word after the image; the lane cannot
+    # be written by the host while it runs, so that word has to be zero from the load (SRAM powers up random).
+    await c.zero_mem(TX, *eth_tx_zero_region(defines.get("BUF", 128)))
     await c.route_out("uo2", TX, "d0")
     await c.route_out("uo3", TX, "d1")
     await c.run(TX)
@@ -101,6 +106,26 @@ async def test_tx_frames(dut):
                       name, rx.last_max_dev_ps / 1e3, rx.last_ppm, rx.last_tp_idl_ps / 1e3)
     dut._log.info("TX max deviation over all frames: %.2f ns", rx.max_dev_ns)
     assert rx.max_dev_ns < 1.0
+    await c.check_ran_lanes_known()
+
+
+@cocotb.test()
+async def test_tx_never_reads_unwritten_ram(dut):
+    """After the very first frame the lane state holds no X: the firmware must not load RAM it never wrote.
+
+    The send loop prefetches the next word; at the last word of a frame that is the word after the image. If nothing
+    ever wrote it (first frame after power-up) the lane loads RAM contents that are random on silicon (X in simulation)
+    into r3 and the OSR. No pin depends on them, but a gate-level run can pass the X on to a pin (it did, on one mapping
+    of the logic), and 'no pin depends on it' should not rest on that. Later frames hide it: their buffer is already
+    written by earlier ones, so this test is about the first."""
+    c = await new_chip(dut)
+    await setup_tx(c)
+    rx = Eth10Receiver(c, "uo2", "uo3")
+    frame = payload(random.Random(SEED + 12), 60)
+    got = await tx_frame(c, rx, frame)
+    assert got == frame
+    await c.cycles(2000)
+    await c.check_lane_state_known(TX)
 
 
 @cocotb.test()
@@ -143,6 +168,7 @@ async def test_tx_back_to_back(dut):
     dut._log.info("inter-frame gaps: %s us", ["%.2f" % (g / 1e6) for g in gaps])
     assert all(g >= 9_600_000 for g in gaps), gaps
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -159,6 +185,7 @@ async def test_tx_largest_default_buffer(dut):
     await c.send(TX, payload(rng, cap + 1), tag_last=True)
     await rx.expect_no_activity(300)
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -176,6 +203,7 @@ async def test_tx_overflow_and_recovery(dut):
     data = payload(rng, 70)
     assert await tx_frame(c, rx, data) == data
     await c.check_no_late()
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -211,6 +239,7 @@ async def test_tx_link_pulses(dut):
         await c.check_no_late()
     finally:
         eth10.LP_INT_MIN_PS, eth10.LP_INT_MAX_PS = save
+    await c.check_ran_lanes_known()
 
 
 # ---------------------------------------------------------------------------------------------------- receive
@@ -237,6 +266,7 @@ async def test_rx_frames(dut):
     status, got = await rx_frame(c)
     assert (status, got) == (1, data), f"largest {cap}: status {status:#x}"
     dut._log.info("RX largest %d ok", cap)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -256,6 +286,7 @@ async def test_rx_overflow(dut):
     data = payload(rng, 64)
     await tx.send(data)
     assert await rx_frame(c) == (1, data)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -274,6 +305,7 @@ async def test_rx_jitter_margin(dut):
             assert (status & 0xF, got) == (1, data), f"jitter +-{jit} ns, {ppm} ppm: status {status:#x}"
         ok_max = jit
     dut._log.info("RX frames ok up to +-%d ns jitter at +-100 ppm", ok_max)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -302,6 +334,7 @@ async def test_rx_bad_fcs_and_link_pulses(dut):
     status, got = await rx_frame(c)
     assert status == 1 and got == data
     await tx.idle_for(2000)
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -317,6 +350,7 @@ async def test_rx_udp(dut):
     info = parse_udp_frame(got)
     assert info["payload"] == msg and info["dport"] == 5005 and info["sport"] == 4242
     dut._log.info("UDP packet of %d bytes received, payload ok", len(got))
+    await c.check_ran_lanes_known()
 
 
 @cocotb.test()
@@ -338,3 +372,4 @@ async def test_tx_to_rx_loop(dut):
         assert status == 1 and got == data + bytes(max(0, 60 - n)), f"loop {n}: status {status:#x}"
         dut._log.info("loop %3d bytes ok", n)
     await c.check_no_late()
+    await c.check_ran_lanes_known()

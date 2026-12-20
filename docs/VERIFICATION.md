@@ -76,8 +76,9 @@ the statement "no human review is claimed" above and below is no longer true.
 | RTL against model | Random lockstep, `scripts/lockstep.py` | Whole-state comparison of 4 lanes every cycle |
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 40 planted RTL bugs, each must be detected (39 by the lockstep, one by the lane block tests) |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
-| The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 101 cocotb tests against independent bus models, see the table in section 5 |
+| The proofs themselves | `formal/teeth.py` | 30 planted bugs, each must make its task fail |
+| Lane split is behaviour-preserving | Equivalence proof, `scripts/equiv.sh` (CI: `equiv`) | the pre-split `lane` (frozen) against `lane` + `lane_timer` + `lane_bitio` + `lane_alu`: all outputs equal for every input sequence, k-induction |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 102 cocotb tests against independent bus models, see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 35 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
 | Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 136 cocotb and block tests x 3 seeds (the CI run passes `--seed-base` = the run number, so the seeds change from run to run; a failure prints its seed) on Verilator with random initial values in every flop and memory: 0 failed |
@@ -125,7 +126,7 @@ RTL now blocks all three (`metronome_core.sv`), ISA.md states the rule (register
 ### 3. Mutation test of the lockstep check
 
 `scripts/mutate.py` copies `src/` for each mutant, applies one textual change, runs the lockstep check on it and requires a
-failure. There are 40 mutants, in `lane.sv` (timer, `pend`/`late`, TRACK, SYNC, autopull, NRZI, drop, stuffing, run
+failure. There are 40 mutants, in `lane.sv`, `lane_timer.sv`, `lane_bitio.sv` and `lane_alu.sv` (timer, `pend`/`late`, TRACK, SYNC, autopull, NRZI, drop, stuffing, run
 counter, CRC tap, differential pair, MSB nibble order, `DJNZ`, `CMPI`, `SHLB`, reserved ALU functions, `LD` offset, call
 link, event priority, `MTS CNT` against autopull, `DLY` when paused, `PUSH` and `icnt`), in `sync_fifo.sv` (accepts a push
 when full) and in `metronome_core.sv` (linked lane ignores full, linked data also in RX, event routed to the wrong lane,
@@ -195,10 +196,30 @@ events with `LATE` clear, an off-grid `@` setting `LATE`, two ticks available, t
 theirs. Without these, a proof could pass because its premises can never hold.
 
 **Teeth of the proofs.** `python formal/teeth.py` plants one bug at a time in a copy of the RTL (under `build/formal_teeth/`,
-never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` (same run)
-prints `TEETH: 27/27 mutants caught`.
+never in `src/`) and requires the named task to fail. The script contains 30 mutants (three of them plant a one-bit change in `lane_alu`, `lane_timer` and `lane_bitio` and require the
+equivalence proof of section 4.1 to fail). CI job `formal-teeth` (same run)
+prints `TEETH: 30/30 mutants caught`.
 
 **Findings.** `formal/README.md` records no RTL bug found by the proofs.
+
+#### 4.1 Equivalence of the lane split
+
+`lane.sv` was split into `lane`, `lane_timer`, `lane_bitio` and `lane_alu` without intending any change of behaviour. The proof
+that this holds is `scripts/equiv.sh` (CI job `equiv`): `formal/equiv/lane_ref.sv` is `lane.sv` of main `c0dba26` before the
+split, frozen, with the module renamed `lane_ref`; `formal/equiv/lane_equiv.sv` instantiates it and the current `lane` on the same
+free inputs (including `mem_rdata`, so every program) and asserts that all 15 outputs are equal in every cycle. The proof is a
+k-induction proof whose strengthening invariant is the register correspondence: each of the 41 state words of the reference equals
+the one that took it over (by name; the moved ones are `u_timer.*` and `u_bitio.*`). The invariant is inductive by itself, so base
+case from reset plus one induction step prove output equality for all time; the base case runs 12 cycles. Cycle 0 is a reset cycle,
+as in `formal/lane_props.sv`. Teeth: three mutants in `formal/teeth.py` plant a one-bit change in `lane_alu`, `lane_timer` and
+`lane_bitio`; the proof must fail with a counterexample from reset.
+An invariant-free attempt (`abc pdr`, 7 minutes, frame 7) did not converge, so the proof depends on the correspondence; it is
+checked, not assumed (it is itself asserted and proved inductive).
+
+This gate belongs to the refactor, not to the chip: after any intended RTL change `lane_ref.sv` no longer describes the lane. Once
+the split is merged, `formal/equiv/lane_ref.sv` and the `equiv` entry of `verify.yaml` are to be deleted; `lane_equiv.sv`,
+`equiv.sby` and `scripts/equiv.sh` remain as the template for the next behaviour-preserving refactor, which supplies its own
+frozen reference and its own correspondence list.
 
 ### 5. Protocol tests against independent device models
 
@@ -215,7 +236,7 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_spi.py` | 9: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked), the lower bound of `CS_SETUP`, and the two documented rate limits (target at 6 MHz and lane to lane at 5 MHz must fail) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
 | `test_i2c.py` | 9: controller, target, and both together, each at 100 kHz, 400 kHz and 1 MHz | `i2c_ctrl`, `i2c_target` | `models/i2c.py` |
 | `test_usb.py` | 10: enumeration, STALL and recovery, address and toggles, bad packets, bus reset, interrupt reports, stuffing, clock tolerance, jitter margin | `usb_ls_device` | `models/usb_ls.py` (USB host) |
-| `test_ethernet.py` | 11: TX frames, back to back, the largest frame at the default buffer (756 bytes), overflow and recovery, link pulses, RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
+| `test_ethernet.py` | 12: TX frames, back to back, the largest frame at the default buffer (756 bytes), overflow and recovery, link pulses, no X in the transmit lane after the first frame (`test_tx_never_reads_unwritten_ram`), RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
 | `test_debug.py` | 4: JTAG IDCODE, JTAG scan and bypass, SWD DPIDR and registers, SWD WAIT/FAULT and line reset | `jtag`, `swd` | `models/misc.py` (`JtagTap`, `SwdTarget`) |
 | `test_misc.py` | 4: PS/2 receive, PS/2 send, 1-Wire ROM read, WS2812 | `ps2_host`, `onewire`, `ws2812` | `models/misc.py` |
 | `test_published.py` | 3: captured Ethernet frame received and transmitted, USB-IF data packets accepted (section 8) | `eth_rx`, `eth_tx`, `usb_ls_device` | `models/eth10.py`, `models/usb_ls.py` |
@@ -223,10 +244,14 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_dmx512.py` | 4: DMX512 packets with padding to the minimum packet time, a 101-slot gapless packet, a slow host (marks between slots), and the negative test that the 15 and 20 Mbaud builds are rejected by the static checker and set `LATE` while 12 Mbaud is accepted and clean (`docs/NEW_PROTOCOL.md`) | `dmx512` | `models/dmx512.py` |
 | `test_can.py` | 23: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
 
-(Counts are of `def test_*` functions in the files; they add up to the 101 that CI reports, with the 3 tests of `test_published.py`, section 8.)
+Every protocol test also ends with `Chip.check_ran_lanes_known()`: no lane it started may hold X or Z in its registers, OSR, ISR or flags, which
+would mean its firmware used RAM that nothing wrote (lane memory powers up random). The one exception is `test_i2c.py`'s `both` (3 tests):
+the target's prefetch reads the byte after the last one the controller reads, which the test never loaded; see the comment there.
+
+(Counts are of `def test_*` functions in the files; they add up to the 102 that CI reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `101 tests, 0 failed`.
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `102 tests, 0 failed`.
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -252,7 +277,7 @@ for `test_*.py` edits (a 45-minute hardening run each).
   sequence. Checked locally on the netlist of the `tt_submission` artifact of gds run 50563759669 (main, PR #7), with the
   PDK cell models of the container: 32 of 32 pass in 872 s (about 15 minutes).
 
-The whole suite as it was then (82 tests; it has 101 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
+The whole suite as it was then (82 tests; it has 102 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
 failed. The cause was in the test, not the netlist: it watches the two Ethernet TX pins and measured gaps from every
 instant at which the differential level was 0. In a zero-delay gate-level simulation `uo2` can change one delta cycle before
 `uo3`, which shows as a level of 0 that lasts zero time. The test now keeps only the settled level of each instant, and passes
@@ -272,8 +297,8 @@ second driver.
 
 ### 7. Synthesis estimate
 
-`scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library) is recorded in `scripts/synth_baseline.json`: 287920 um2 of
-standard cells (SRAM macros not counted, 116740 um2 of it sequential, 19683 cells), ABC delay 7497.7 ps (ABC target 9000 ps;
+`scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library) is recorded in `scripts/synth_baseline.json`: 286780 um2 of
+standard cells (SRAM macros not counted, 116740 um2 of it sequential, 19548 cells), ABC delay 7150.5 ps (ABC target 9000 ps;
 clock period in `src/config.json` is 16.6 ns). The CI job `synth_gate` fails if area, cell count, delay or the area of any module moves more than 0.5 %
 from that baseline, in either direction (synthesis is deterministic, so the baseline ratchets: an optimisation must refresh it). Pre-layout, no wire load, no SRAM timing: **this is not a timing result**; for post-layout timing see
 [DESIGN.md](DESIGN.md#8-implementation-numbers).
@@ -338,13 +363,14 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 ```
 . scripts/env.sh
 (cd sw && python3 -m unittest discover -s tests)   # 187 tests
-py test/run.py                                     # 101 protocol tests
+py test/run.py                                     # 102 protocol tests
 py test/run.py --blocks                            # 35 lane block tests
 py scripts/sigrok_check.py                         # needs sigrok-cli; about 3.5 minutes
 py scripts/lockstep.py --seeds 64 --cycles 8000
 py scripts/mutate.py
 bash scripts/formal.sh
 py formal/teeth.py
+bash scripts/equiv.sh
 py scripts/randinit.py --seeds 3
 bash scripts/structural_check.sh
 bash scripts/lint.sh
