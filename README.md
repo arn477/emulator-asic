@@ -268,8 +268,8 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 ## Limits
 
 - **Post-layout results come from CI, not from a signoff-grade review.** The Tiny Tapeout `gds`, `precheck` (full KLayout DRC)
-  and `gl_test` jobs, and our `pd_gate` (below), pass at `CLOCK_PERIOD` 16.6 ns (60 MHz): run 50606838600 of PR #17
-  (`gh run view 50606838600 --repo arn477/emulator-asic`). Worst setup slack is +2.45 ns in the slow corner (1.08 V, 125 C), +7.80 ns
+  and `gl_test` jobs, and our `pd_gate` (below), pass at `CLOCK_PERIOD` 16.6 ns (60 MHz): run 50638079578 of PR #17
+  (`gh run view 50638079578 --repo arn477/emulator-asic`). Worst setup slack is +2.45 ns in the slow corner (1.08 V, 125 C), +7.80 ns
   typical and +10.81 ns fast. Worst hold slack is +0.13 ns (fast corner; +0.34 typical, +0.72 slow). Max-slew, max-cap and
   max-fanout violations are 0 in all three corners, LVS is clean and the power grid is connected. IR drop is a bound, not a
   measurement, because the tile DEF has no power-pin geometry: 2.8 mV (0.23 %) on VPWR and on VGND with an ideal source at one

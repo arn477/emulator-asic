@@ -157,7 +157,7 @@ All state a host needs is behind an 8-bit register map (ISA.md section 7). The d
   STA result.
 - Standard-cell area 287920 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19683 cells.
 
-**Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50606838600 of PR #17 (`pd-review-fixes`); its `GDS_logs` artifact
+**Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50638079578 of PR #17 (`pd-review-fixes`); its `GDS_logs` artifact
 holds `runs/wokwi/final/metrics.json`). Jobs `gds`, `precheck` (full KLayout DRC), `gl_test` and `pd_gate` pass.
 Worst-case figures per corner, with the figures of the previous signoff run (50563759669 on `main`) beside them:
 
@@ -176,7 +176,7 @@ Worst-case figures per corner, with the figures of the previous signoff run (505
 | LVS | clean (0 device, net, pin or property differences) |
 | Magic illegal overlaps | 0 (the check is on again) |
 | Route DRC errors, antenna violations | 0, 0 |
-| DRC | `precheck` runs the full KLayout deck on the whole chip and passes. Magic DRC stays off: on a local run of the first configuration it reported 260553 errors, every one inside an SRAM macro footprint, from the PDK's macro GDS read through Magic's rules. `scripts/magic_drc_summary.py` computes the per-rule counts and the containment from the Magic report, the final DEF and the macro LEF; its output is committed as [magic_drc_summary.txt](magic_drc_summary.txt) (the Magic report itself, 10 MB, is not; the macro placement is fixed, so it is the same for every run). The precheck's own report for run 50606838600 (`precheck_reports/results.md` in the run's artifacts) has no Magic DRC row and a passing "KLayout SG13CMOS5L DRC" row, run on the submitted GDS, which is the merged chip layout with the macros (in `TinyTapeout/tt-support-tools`, `precheck/precheck.py` selects the Magic DRC check for sky130A only; the action is pinned by branch `ttihp27a` of tt-gds-action, tt-support-tools itself has no such ref, so read that file at the revision the action installs, not at `main`) |
+| DRC | `precheck` runs the full KLayout deck on the whole chip and passes. Magic DRC stays off: on a local run of the first configuration it reported 260553 errors, every one inside an SRAM macro footprint, from the PDK's macro GDS read through Magic's rules. `scripts/magic_drc_summary.py` computes the per-rule counts and the containment from the Magic report, the final DEF and the macro LEF; its output is committed as [magic_drc_summary.txt](magic_drc_summary.txt) (the Magic report itself, 10 MB, is not; the macro placement is fixed, so it is the same for every run). The precheck's own report for run 50638079578 (`precheck_reports/results.md` in the run's artifacts) has no Magic DRC row and a passing "KLayout SG13CMOS5L DRC" row, run on the submitted GDS, which is the merged chip layout with the macros (in `TinyTapeout/tt-support-tools`, `precheck/precheck.py` selects the Magic DRC check for sky130A only; the action is pinned by branch `ttihp27a` of tt-gds-action, tt-support-tools itself has no such ref, so read that file at the revision the action installs, not at `main`) |
 
 - **Max fanout and antenna diodes.** An earlier version of this fix left one fanout violation per corner (`place4062`, 9 loads
   against the limit of 8), explained at the time as a resizer/STA counting difference. That was wrong. The net has 8 real logic

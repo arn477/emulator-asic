@@ -3,7 +3,7 @@
 This document says what was checked, how, and what was not. Every number below comes from a file in this repository or
 from a CI run, and is paired with the command or CI job that reproduces it. Unless stated otherwise the CI figures are
 from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synth_gate` on commit `e64efc1` of `main`
-(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50606838600 (PR #17).
+(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50638079578 (PR #17).
 
 ## How AI tools were used
 
