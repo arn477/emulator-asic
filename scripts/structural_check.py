@@ -30,10 +30,12 @@ FF_SYNC = {"$sdff", "$sdffe", "$sdffce"}
 FF_ASYNC = {"$adff", "$adffe", "$dffsr", "$dffsre", "$aldff", "$aldffe"}
 LATCH = {"$dlatch", "$adlatch", "$dlatchsr", "$sr"}
 SEQ_PREFIX = ("$dff", "$sdff", "$adff", "$aldff", "$mem", "$dlatch", "$adlatch", "$sr")
-# input bit -> the only flop (last hierarchical name segment) its cone may end in: the first synchroniser stage
-SYNC = {("ui_in", 0): "sck_q", ("ui_in", 1): "mosi_q", ("ui_in", 2): "cs_q", ("rst_n", 0): "rst_q"}
-SYNC.update({("ui_in", i): "pin_q1" for i in range(3, 8)})
-SYNC.update({("uio_in", i): "pin_q1" for i in range(8)})
+# input bit -> the only flop (full hierarchical path in the flattened netlist) its cone may end in: the first
+# synchroniser stage. A flop of the same name elsewhere does not qualify.
+SYNC = {("ui_in", 0): "u_core.u_spi.sck_q", ("ui_in", 1): "u_core.u_spi.mosi_q", ("ui_in", 2): "u_core.u_spi.cs_q",
+        ("rst_n", 0): "rst_q"}
+SYNC.update({("ui_in", i): "u_core.pin_q1" for i in range(3, 8)})
+SYNC.update({("uio_in", i): "u_core.pin_q1" for i in range(8)})
 GUARDED = list(SYNC)
 
 
@@ -175,7 +177,7 @@ def check_input_sync(flat, fails):
         report[f"{port}[{i}]"] = ends
         for e in ends:
             if not (e.startswith(("$dff", "$sdff")) and " D -> " in e
-                    and e.rsplit("-> ", 1)[1].split(".")[-1] == SYNC[(port, i)]):
+                    and e.rsplit("-> ", 1)[1] == SYNC[(port, i)]):
                 fails.append(f"{port}[{i}] reaches {e} (not only its synchroniser {SYNC[(port, i)]})")
     return report
 

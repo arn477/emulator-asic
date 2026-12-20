@@ -31,6 +31,15 @@ def rand_bytes(seed, n):
     return [rng.randrange(256) for _ in range(n)]
 
 
+class DataMismatch(AssertionError):
+    """A transfer that completed (every byte arrived, in time) with the wrong values: what the documented rate and
+    setup limits look like. A timeout or a setup failure is a different exception and never counts as one."""
+
+    def __init__(self, msg, got, want):
+        super().__init__(msg)
+        self.got, self.want = got, want
+
+
 async def recv_frame(c, n):
     """Reads n bytes, in bulk, tags only for the last one (that is where the frame protocol puts it)."""
     first = await c.recv(0, n - 1) if n > 1 else []
@@ -175,8 +184,10 @@ async def target_case(c, hz, n, seed, queued=None, cs_setup_ns=None):
     rx = await ctl.xfer(data)
     got = await recv_frame(c, n)
     want_rx = (reply + [0xFF] * n)[:n]
-    assert rx == want_rx, f"target {hz} Hz: master read {rx} want {want_rx}"
-    assert [b for _, b in got] == data, f"target {hz} Hz: chip got {[b for _, b in got]} want {data}"
+    if rx != want_rx:
+        raise DataMismatch(f"target {hz} Hz: master read {rx} want {want_rx}", rx, want_rx)
+    if [b for _, b in got] != data:
+        raise DataMismatch(f"target {hz} Hz: chip got {[b for _, b in got]} want {data}", [b for _, b in got], data)
     assert [t for t, _ in got] == [0] * (n - 1) + [1], f"tags {got}"
     await c.check_no_late()
 
@@ -217,8 +228,10 @@ async def lane_to_lane(c, hz, n, seed, cs_setup=None):
     await c.send(0, mosi, tag_last=True)
     got0 = await recv_frame(c, n)
     got1 = await recv_frame_lane(c, 1, n)
-    assert [b for _, b in got0] == miso, f"{hz} Hz: controller read {[b for _, b in got0]} want {miso}"
-    assert [b for _, b in got1] == mosi, f"{hz} Hz: target read {[b for _, b in got1]} want {mosi}"
+    if [b for _, b in got0] != miso:
+        raise DataMismatch(f"{hz} Hz: controller read {[b for _, b in got0]} want {miso}", [b for _, b in got0], miso)
+    if [b for _, b in got1] != mosi:
+        raise DataMismatch(f"{hz} Hz: target read {[b for _, b in got1]} want {mosi}", [b for _, b in got1], mosi)
     await c.check_no_late()
 
 
@@ -254,10 +267,15 @@ async def test_ctrl_cs_setup_lower_bound(dut):
     for cs in (CS_SETUP_MIN - 1, 5):
         try:
             await lane_to_lane(c, 1_000_000, 6, 7, cs_setup=cs)
-        except AssertionError:
+        except DataMismatch as e:
+            # the transfer completed; the only wrong thing is bit 7 of the first reply byte, which the target had not
+            # driven yet (MISO still idles high, and the first reply byte of this test has bit 7 = 0)
+            assert e.got and e.want and e.got[0] ^ e.want[0] == 0x80, \
+                f"CS_SETUP={cs}: expected only bit 7 of the first byte to differ, got {e.got} want {e.want}"
             continue
         raise AssertionError(f"CS_SETUP={cs} (below the minimum {CS_SETUP_MIN}) still transferred: "
                              f"fw/spi_target.asm's 10-cycle CS setup no longer binds, update the header and this test")
+
 
 
 # ------------------------------------------------------------------ rate limits stated in the README
@@ -266,7 +284,7 @@ async def must_fail(coro, what):
     """The README says this combination fails; if it starts to work, the README (and the firmware header) is stale."""
     try:
         await coro
-    except AssertionError as e:
+    except DataMismatch as e:   # only a completed transfer with wrong data; a timeout or setup error propagates
         return str(e)[:160]
     raise AssertionError(f"{what} passed; the limit in README.md and the firmware header is out of date")
 

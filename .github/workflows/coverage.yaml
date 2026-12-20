@@ -1,12 +1,11 @@
 # Code (Verilator line/toggle) and functional (ISA, host interface) coverage of the RTL by the test suite.
-# The coverage values are informational and never gate a merge; the job does fail when a lockstep seed or a test fails. The report is uploaded as an artifact.
+# The coverage percentages never gate a merge; the job fails (red) when a lockstep seed does not match the model or a test fails. The report is uploaded as an artifact.
 name: coverage
 on: [push, workflow_dispatch]
 jobs:
   coverage:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/versions

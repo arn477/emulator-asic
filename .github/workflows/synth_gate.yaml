@@ -10,6 +10,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # the baseline of the base branch is compared below
       - uses: ./.github/actions/versions
       - uses: actions/setup-python@v6
         with:
@@ -22,6 +24,16 @@ jobs:
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"
           python3 scripts/synth_gate.py
+      - name: A changed baseline must be a real --update-baseline result
+        if: github.event_name == 'pull_request'
+        run: |
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          if git diff --quiet "origin/${{ github.base_ref }}" -- scripts/synth_baseline.json; then
+            echo "baseline unchanged"
+          else
+            echo "baseline edited in this PR: the fresh synthesis must equal it exactly"
+            python3 scripts/synth_gate.py --no-run --exact
+          fi
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

@@ -19,7 +19,7 @@ jobs:
           - {name: blocks, run: "py test/run.py --blocks"}
           - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
           - {name: mutation, run: "py scripts/mutate.py -j 4"}
-          - {name: randinit, run: "py scripts/randinit.py --seeds 3 --seed-base ${{ github.run_number }}"}
+          - {name: randinit, run: "py scripts/randinit.py --seeds 3 --seed-base $(( ${{ github.run_number }} * 3 ))"}
           - {name: structural, run: "bash scripts/structural_check.sh"}
           - {name: formal, run: "bash scripts/formal.sh"}
           - {name: formal-teeth, run: "py formal/teeth.py"}

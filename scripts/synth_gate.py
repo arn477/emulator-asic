@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Synthesis regression gate: area, sequential area, cell count and ABC delay against a checked-in baseline.
 
-    python3 scripts/synth_gate.py [--corner slow_1p08V_125C] [--threshold 0.5] [--no-run] [--update-baseline]
+    python3 scripts/synth_gate.py [--corner slow_1p08V_125C] [--threshold 0.5] [--no-run] [--update-baseline] [--exact]
 
 Runs scripts/synth.sh (flattened Yosys + ABC on the IHP SG13CMOS5L cells; `--no-run` reads the build/syn/<corner>/
 outputs of an earlier run instead), extracts the numbers from stat.txt / yosys.log, and runs a second, non-flattened
@@ -14,6 +14,9 @@ bit-exact deterministic for a given tool and PDK version, so the threshold only 
 ratchet: shrinking by more than the threshold fails too, until the baseline is refreshed, so headroom freed by an
 optimisation cannot be spent later without anyone noticing. Chip area excludes the SRAM macros (the liberty has no
 area for them).
+
+`--exact` demands that every figure equal the baseline (no tolerance): CI uses it on a pull request that edits the baseline
+file, so that an edit is only accepted if it is what `--update-baseline` writes for the RTL of that very commit.
 
 `--update-baseline` rewrites scripts/synth_baseline.json from the run: do it in the PR that intentionally changes
 area or timing, and say why in the description. Numbers are deterministic for a given Yosys/ABC and PDK version
@@ -90,6 +93,7 @@ def main():
     ap.add_argument("--threshold", type=float, default=0.5, help="allowed change in percent (default 0.5)")
     ap.add_argument("--no-run", action="store_true", help="read build/syn/<corner>/ of an earlier synth.sh run")
     ap.add_argument("--update-baseline", action="store_true", help="write the measured numbers as the new baseline")
+    ap.add_argument("--exact", action="store_true", help="no tolerance: every figure must equal the baseline")
     ap.add_argument("--baseline", default=BASELINE)
     a = ap.parse_args()
     out = os.path.join("build", "syn", a.corner)
@@ -113,6 +117,8 @@ def main():
 
     b = base or cur
     fails = []
+    if a.exact:
+        a.threshold = 0.0
     print(f"{'metric':28s}{'baseline':>14s}{'now':>14s}{'delta':>9s}")
     rows = [("chip area (um2)", "area_um2"), ("  sequential area (um2)", "seq_area_um2"),
             ("cells", "cells"), ("ABC delay (ps)", "delay_ps")]
@@ -126,7 +132,7 @@ def main():
     for m in sorted(set(cur["modules_um2"]) | set(b["modules_um2"])):
         n, o = cur["modules_um2"].get(m, 0.0), b["modules_um2"].get(m, 0.0)
         d = pct(n, o) if o else (100.0 if n else 0.0)
-        bad = abs(d) > a.threshold and abs(n - o) >= MODULE_MIN_UM2
+        bad = abs(d) > a.threshold and abs(n - o) >= (0.0 if a.exact else MODULE_MIN_UM2)
         print(f"  {m:26s}{o:>14,.1f}{n:>14,.1f}{d:>+8.2f}%" + ("  FAIL" if bad else ""))
         if bad:
             fails.append(f"module {m} {'grew' if d > 0 else 'shrank'} {abs(d):.2f}% ({n - o:+.1f} um2)")
