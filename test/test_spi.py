@@ -40,21 +40,26 @@ class DataMismatch(AssertionError):
         self.got, self.want = got, want
 
 
-async def recv_frame(c, n, lane=0, poll=20):
+async def recv_frame(c, n, lane=0, poll=20, timeout_us=1000):
     """Reads n bytes, in bulk, tags only for the last one (that is where the frame protocol puts it)."""
-    first = await c.recv(lane, n - 1, poll=poll) if n > 1 else []
-    last = await c.recv_tagged(lane, 1, poll=poll)
+    first = await c.recv(lane, n - 1, poll=poll, timeout_us=timeout_us) if n > 1 else []
+    last = await c.recv_tagged(lane, 1, poll=poll, timeout_us=timeout_us)
     return [(0, b) for b in first] + last
 
 
-async def ctrl_frame(c, data, lane=0, poll=20):
+def frame_timeout_us(n, hz):
+    """Time allowed for n bytes at hz: 16 half periods a byte, half as much again, plus 500 us for the host port, at least 1 ms."""
+    return max(1000, int(n * 16 * 1e6 / (2 * hz) * 1.5) + 500)
+
+
+async def ctrl_frame(c, data, lane=0, poll=20, timeout_us=1000):
     """Sends one frame through spi_ctrl (CS_n framed by the tag on the last byte), in chunks of 8 so the
     8-entry FIFOs never block each other. Returns [(tag, byte)] received."""
     got = []
     for i in range(0, len(data), 8):
         chunk = data[i:i + 8]
         await c.send(lane, chunk, tag_last=(i + 8 >= len(data)))
-        got += await recv_frame(c, len(chunk), lane, poll)
+        got += await recv_frame(c, len(chunk), lane, poll, timeout_us)
     return got
 
 
@@ -63,8 +68,8 @@ def check_half_periods(tgt, hz, what="", upper=False):
     the configured half period, to the clock cycle: a tick grid with a fractional period alternates between the cycle
     counts just below and just above the exact value, so the bound is the whole cycles below it.
     upper=True also bounds them from above (only where the host cannot stall the controller): a phase inside a byte is at most
-    the half period rounded up, the idle phase at a byte boundary (every 16th phase) at most max(half period, 11 cycles = the
-    fastest path through spi_ctrl.asm) plus one cycle, and in the modes with CPHA=1 plus the tick of hold that ends such a byte."""
+    the half period rounded up, the idle phase at a byte boundary (every 16th phase) at most max(half period rounded up, 11 cycles = the
+    fastest path through spi_ctrl.asm), and in the modes with CPHA=1 plus the tick of hold that ends such a byte."""
     half_cycles = 30_000_000 / hz            # CLK / (2 * SCK_HZ), clock 60 MHz
     ck = CLK_PS / 1000.0
     floor_ns = int(half_cycles + 1e-9) * ck
@@ -75,7 +80,7 @@ def check_half_periods(tgt, hz, what="", upper=False):
         return
     ceil_cycles = int(half_cycles - 1e-9) + 1
     inner_ns = ceil_cycles * ck + 0.05
-    boundary_ns = (max(ceil_cycles, 11) + 1 + (ceil_cycles if tgt.cpha else 0)) * ck + 0.05
+    boundary_ns = (max(ceil_cycles, 11) + (ceil_cycles if tgt.cpha else 0)) * ck + 0.05
     assert any(i % 16 == 0 and i > 0 for i, _ in tgt.phases), f"{what}{hz} Hz: no byte boundary was measured"
     for i, w in tgt.phases:
         edge = i % 16 == 0 and i > 0
@@ -108,9 +113,9 @@ async def ctrl_generic(c, mode, hz, n, seed, frames=1):
     for frame in range(frames):
         data = rand_bytes(seed + frame, n)
         if preload and frame == 0:
-            got = await recv_frame(c, n, 0, 20)
+            got = await recv_frame(c, n, 0, 20, frame_timeout_us(n, hz))
         else:
-            got = await ctrl_frame(c, data)
+            got = await ctrl_frame(c, data, timeout_us=frame_timeout_us(min(n, 8), hz))
         await tgt.wait_transactions(frame + 1)
         assert tgt.transactions[frame] == data, f"mode {mode} {hz} Hz: target saw {tgt.transactions[frame]} want {data}"
         assert [b for _, b in got] == reply, f"mode {mode} {hz} Hz: chip read {[b for _, b in got]} want {reply}"
@@ -138,9 +143,20 @@ async def test_ctrl_low_rates(dut):
     """Below about 47 kHz the byte boundary is filled by a loop (BR > 510 cycles): every phase still equals the half period."""
     c = await new_chip(dut)
     c.spi_div = 8
-    for hz, mode in ((40_000, 0), (20_000, 3)):
+    for hz, mode in ((40_000, 0), (20_000, 3), (33_333, 1), (12_345, 2)):
         tgt = await ctrl_generic(c, mode, hz, 3, 27)
         dut._log.info(f"mode {mode} {hz/1e3:.0f} kHz ok: high {tgt.min_high_ns:.1f} low {tgt.min_low_ns:.1f} ns")
+
+
+@cocotb.test()
+async def test_ctrl_switch_between_dly_and_loop(dut):
+    """The boundary delay BR is two DLYs up to 510 cycles and a loop above (about 46.8 kHz): BR 509 to 514 at 46.6 to 46.9 kHz,
+    every phase exact on both sides, in modes 0 and 1."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    for hz in (46_900, 46_820, 46_760, 46_700, 46_620, 46_560):     # BR 509, 510, 511, 512, 513, 514
+        for mode in (0, 1):
+            await ctrl_generic(c, mode, hz, 2, 40 + mode)
 
 
 @cocotb.test()

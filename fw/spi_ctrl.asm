@@ -4,7 +4,7 @@
 ;           CS_n is asserted before the first byte of a frame and released after the byte whose tag is set.
 ; Pins    : out slots  d0 = MOSI,  d1 = CS_n (active low),  ck = SCK;  in slot  i0 = MISO.
 ; Defines : MODE   SPI mode 0..3 (CPOL = MODE>>1, CPHA = MODE&1), default 0,
-;           SCK_HZ SCK frequency in Hz (default 1000000; half period = CLK/(2*SCK_HZ) cycles, fraction carried by the
+;           SCK_HZ SCK frequency in Hz (default 1000000, at least CLK / 131072 = 458 Hz at 60 MHz; half period = CLK/(2*SCK_HZ) cycles, fraction carried by the
 ;                  tick timer), CLK chip clock in Hz (default 60000000).
 ;           The half period must be at least 2 cycles for the code; MISO is sampled 2 cycles before the edge reaches
 ;           the pad, so against a slave that changes MISO at the SCK edge the fastest that works is a half period of
@@ -39,7 +39,8 @@
 ; delays before it. BE is the number of cycles from the last edge to the first of them (measured: test_spi.py checks every
 ; half period against the configured one). At rates where the half period is shorter than BE + 7 the boundary is longer
 ; than a half period (the fastest path through the code): the idle phase at the boundary is max(half period, BE + 7 = 11 cycles).
-; With CPHA=1 the byte ends with the tick of hold (`done`), so the idle phase there is one half period longer.
+; With CPHA=1 the byte ends with the tick of hold (`done`, before `br !tag`), so the idle phase there is one half period longer;
+; that is how this code is laid out, not something SPI needs.
 ; Up to BR = 510 cycles of delay (SCK from about 47 kHz up) two DLYs (BA + BB, 1..255 each) do it. Below that a loop does:
 ; LDI + LDIH (2 cycles), NL rounds of DLY 254 + DJNZ (255 cycles each) and a last DLY of SR cycles; the assembler picks the
 ; block, the other one is not reached (no run-time test, so the fast path costs nothing extra).
@@ -53,9 +54,16 @@
 .equ BRF    (510 + ((BR - 510) & ((BR - 510) >> 16)))               ; min(BR, 510)
 .equ BA     (BRF / 2)
 .equ BB     (BRF - BA)
-.equ BRS    (513 + ((BR - 513) & ~((BR - 513) >> 16)))              ; max(BR, 513)
+.equ BRS    (258 + ((BR - 258) & ~((BR - 258) >> 16)))              ; max(BR, 258), see below
+; The loop block costs 2 (LDI, LDIH) + 255 * NL + SR cycles with NL >= 1 and SR in 1..255, i.e. exactly every BRS from 258 up
+; (BRS 258..512: NL = 1, SR = BRS - 257; 513: NL = 2, SR = 1). 258 is therefore the smallest clamp the formula supports; it only
+; keeps the constants of the block that is not used valid (SLOW = 0 for BR <= 510). A bigger clamp (513 was used) would pad
+; BR = 511 and 512, which do use the loop, by up to 2 cycles.
 .equ NL     ((BRS - 3) / 255)                        ; rounds of 255 cycles
 .equ SR     (BRS - 2 - 255 * NL)                     ; 1..255 cycles
+; PER must fit the 16-bit PERIOD register (`li r0, PER`): SCK_HZ >= CLK / 131072 (458 Hz at 60 MHz). Below it this constant
+; divides by zero, so the assembler stops on the next line with the name of the limit.
+.equ SCK_HZ_BELOW_MINIMUM_CLK_DIV_131072 (1 / (1 + ((65535 - PER) >> 40)))
 
         li   r0, PER
         mts  period, r0
