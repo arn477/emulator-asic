@@ -2,8 +2,8 @@
 
 This document says what was checked, how, and what was not. Every number below comes from a file in this repository or
 from a CI run, and is paired with the command or CI job that reproduces it. Unless stated otherwise the CI figures are
-from the runs of the workflows `verify` (run 50669498438), `gl_smoke`, `lint` and `synth_gate` on commit `06805ab` of the
-branch `concurrency-test` (PR #22; `gh run list --repo arn477/emulator-asic --branch concurrency-test`); the post-layout figures are from `gds` run 50670829060 (same commit, manual dispatch, including `gl_test`; the job took 62 min).
+from the runs of the workflows `verify` (run 50683036981), `gl_smoke`, `lint` and `synth_gate` on commit `5e8cd24` of the
+branch `concurrency-test` (PR #22; `gh run list --repo arn477/emulator-asic --branch concurrency-test`); the post-layout figures are from `gds` run 50683036056 (same commit, manual dispatch, including `gl_test`).
 
 ## How AI tools were used
 
@@ -212,7 +212,7 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 |---|---|---|---|
 | `test_host.py` | 10: ID and version, register read/write, memory, restart rule, auto-increment, FIFOs and overflow, lane reset, IRQ pin, output routing, input routing | none | none (host port) |
 | `test_uart.py` | 10: TX at 9600, 115200, 1M and 3M and a fast case; RX at 9600, 115200, with +-2 % clock error and 400 ns jitter, with 1M/3M and TRACK; framing errors; auto-baud | `uart_tx`, `uart_rx`, `uart_autobaud` | `models/uart.py` |
-| `test_spi.py` | 10: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked), the lower bound of `CS_SETUP`, and the two documented rate limits (target at 6 MHz and lane to lane at 5 MHz must fail) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
+| `test_spi.py` | 10: controller modes, rates and low rates (below 47 kHz the boundary loop), flash JEDEC read, quad read, target, controller lane to target lane (first byte checked), the lower bound of `CS_SETUP`, and the two documented rate limits (target at 6 MHz and lane to lane at 5 MHz must fail) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
 | `test_i2c.py` | 9: controller, target, and both together, each at 100 kHz, 400 kHz and 1 MHz | `i2c_ctrl`, `i2c_target` | `models/i2c.py` |
 | `test_usb.py` | 10: enumeration, STALL and recovery, address and toggles, bad packets, bus reset, interrupt reports, stuffing, clock tolerance, jitter margin | `usb_ls_device` | `models/usb_ls.py` (USB host) |
 | `test_ethernet.py` | 11: TX frames, back to back, the largest frame at the default buffer (756 bytes), overflow and recovery, link pulses, RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
@@ -227,7 +227,7 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 (Counts are of `def test_*` functions in the files; they add up to the 113 that `py test/run.py` reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `113 tests, 0 failed` (878 s in the CI job on a 4-core runner, 179 s locally on an 18-core machine with another job running; `test_concurrent.py` alone, in one process, is 127 s and the longest module).
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `113 tests, 0 failed` (630 s in the CI job on a 4-core runner, 179 s locally on an 18-core machine with another job running; `test_concurrent.py` alone, in one process, is 127 s and the longest module).
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -287,7 +287,7 @@ above (a common-mode failure). The checks in this section take their verdict fro
 
 | What | Checked against | Where |
 |---|---|---|
-| Pin-level behaviour of UART TX/RX, SPI controller (modes 0 to 3) and target, I2C controller and target (100 kHz, 400 kHz, 1 MHz; addresses, R/W, ACK/NACK, data, repeated START), USB low-speed (SYNC, PID, address/endpoint, data, CRC5 and CRC16 validity, request layer), CAN (ID, extended ID, RTR, DLC, data, ACK slot), 1-Wire (reset/presence, READ ROM, 8 ROM bytes), PS/2 (data, parity, stop), JTAG (TAP states, IDCODE, IR and DR scans), SWD (line reset, JTAG-to-SWD, DPIDR, CTRL/STAT, parity), WS2812 (colours, reset latch), DMX512 (break, MAB, start code and all 512 slots) | libsigrokdecode 0.5.3 decoders (`uart`, `spi`, `i2c`, `usb_signalling`/`usb_packet`/`usb_request`, `can`, `onewire_link`/`onewire_network`, `ps2`, `jtag`, `swd`, `rgb_led_ws281x`, `dmx512`), run by `sigrok-cli` on a VCD of the resolved pin levels (open-drain wired-AND included) | `scripts/sigrok_check.py`, scenarios in `test/xcheck_scenarios.py` (not a `test_*` module, so `py test/run.py` skips it). CI job `verify`, entry `sigrok`, 22 scenarios, 201 s of simulation and decoding in the run cited above. |
+| Pin-level behaviour of UART TX/RX, SPI controller (modes 0 to 3) and target, I2C controller and target (100 kHz, 400 kHz, 1 MHz; addresses, R/W, ACK/NACK, data, repeated START), USB low-speed (SYNC, PID, address/endpoint, data, CRC5 and CRC16 validity, request layer), CAN (ID, extended ID, RTR, DLC, data, ACK slot), 1-Wire (reset/presence, READ ROM, 8 ROM bytes), PS/2 (data, parity, stop), JTAG (TAP states, IDCODE, IR and DR scans), SWD (line reset, JTAG-to-SWD, DPIDR, CTRL/STAT, parity), WS2812 (colours, reset latch), DMX512 (break, MAB, start code and all 512 slots) | libsigrokdecode 0.5.3 decoders (`uart`, `spi`, `i2c`, `usb_signalling`/`usb_packet`/`usb_request`, `can`, `onewire_link`/`onewire_network`, `ps2`, `jtag`, `swd`, `rgb_led_ws281x`, `dmx512`), run by `sigrok-cli` on a VCD of the resolved pin levels (open-drain wired-AND included) | `scripts/sigrok_check.py`, scenarios in `test/xcheck_scenarios.py` (not a `test_*` module, so `py test/run.py` skips it). CI job `verify`, entry `sigrok`, 22 scenarios, 411 s of simulation and decoding in the run cited above. |
 | CAN CRC-15 of every decoded frame (sigrok's CAN decoder does not check it) | the third-party `crccheck` library (uv group `xcheck`) | `scripts/sigrok_check.py` |
 | CRC-5/USB, CRC-8/MAXIM-DOW, CRC-15/CAN, CRC-16/USB, CRC-32/ISO-HDLC: check value over `123456789` and residue | RevEng CRC catalogue (https://reveng.sourceforge.io/crc-catalogue/all.htm) | golden model (`sw/tests/test_published.py`) and the RTL CRC unit, set up like the firmware does (`test/blocks/lane/test_published.py`) |
 | CRC5 of five token packets, CRC16 of two data packets, and the bit-exact NRZ packets | USB-IF, "Cyclic Redundancy Checks in USB" (https://www.usb.org/sites/default/files/crcdes.pdf, pages 5 and 6) | the same two files, plus `test/test_published.py`: the USB device firmware answers the published data packets and ignores a copy with one flipped bit |
