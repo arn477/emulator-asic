@@ -4,7 +4,7 @@ import random
 
 import cocotb
 
-from harness import Chip
+from harness import Chip, CLK_PS
 from models.spi import SpiController, SpiFlash, SpiTarget
 
 # Pin plan. Chip as controller with a generic device: SCK, CS_n, MOSI outputs on uo pins, MISO on ui3.
@@ -58,6 +58,17 @@ async def ctrl_frame(c, data, lane=0, poll=20):
     return got
 
 
+def check_half_periods(tgt, hz, what=""):
+    """Every high and every low phase of SCK the target model saw (frame edges and byte boundaries alike) lasts at least
+    the configured half period, to the clock cycle: a tick grid with a fractional period alternates between the cycle
+    counts just below and just above the exact value, so the bound is the whole cycles below it."""
+    half_cycles = 30_000_000 / hz            # CLK / (2 * SCK_HZ), clock 60 MHz
+    floor_ns = int(half_cycles + 1e-9) * CLK_PS / 1000.0
+    assert tgt.min_high_ns is not None and tgt.min_low_ns is not None, "no SCK phase was measured"
+    assert tgt.min_high_ns >= floor_ns - 0.05 and tgt.min_low_ns >= floor_ns - 0.05, \
+        f"{what}{hz} Hz: SCK high {tgt.min_high_ns:.1f} ns / low {tgt.min_low_ns:.1f} ns, configured half period {half_cycles * CLK_PS / 1000:.1f} ns"
+
+
 async def ctrl_generic(c, mode, hz, n, seed, frames=1):
     """spi_ctrl against SpiTarget: both directions and the CS_n framing."""
     await fresh_lane(c)
@@ -78,6 +89,7 @@ async def ctrl_generic(c, mode, hz, n, seed, frames=1):
         assert [b for _, b in got] == reply, f"mode {mode} {hz} Hz: chip read {[b for _, b in got]} want {reply}"
         assert [t for t, _ in got] == [0] * (n - 1) + [1], f"tags {got}"
     tgt._task.cancel()
+    check_half_periods(tgt, hz, f"mode {mode} ")
     await c.check_no_late()
     return tgt
 
@@ -97,7 +109,7 @@ async def test_ctrl_rates(dut):
     c = await new_chip(dut)
     c.spi_div = 8
     await ctrl_generic(c, 0, 100_000, 3, 29)
-    for hz in (2_500_000, 5_000_000, 7_500_000):
+    for hz in (2_500_000, 4_000_000, 5_000_000, 7_500_000):     # 4 MHz: a half period of 7.5 cycles
         for mode in range(4):
             tgt = await ctrl_generic(c, mode, hz, 4, 30 + mode)
             dut._log.info(f"mode {mode} {hz/1e6:.2f} MHz ok: min SCK period {tgt.min_period_ns:.1f} ns, "

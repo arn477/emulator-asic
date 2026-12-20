@@ -188,7 +188,7 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | UART TX | `uart_tx.asm` | 1 | 18 | `test_uart.py` | 9600 baud to 15 Mbaud |
 | UART RX (with optional TRACK) | `uart_rx.asm` | 1 | 20 | `test_uart.py` | 9600 baud to 6 Mbaud (7.5 with TRACK); ±2 % clock error at 115200 to 3M |
 | UART RX with auto-baud | `uart_autobaud.asm` | 1 | 48 | `test_uart.py` | measures the rate from a leading 0x55 |
-| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 27 | `test_spi.py` | up to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
+| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 30 | `test_spi.py` | up to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
 | SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz tested; 6 MHz fails (asserted by `test_target_6mhz_fails`); needs CS_n 10 cycles before the first sample. Controller lane to target lane: 2.5 MHz tested, 5 MHz fails (asserted by `test_lane_to_lane_5mhz_fails`; the two lanes' delays add) |
 | QSPI flash read (0x6B) | `qspi_read.asm` | 1 | 50 | `test_spi.py` | up to 15 MHz SCK |
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
@@ -204,8 +204,8 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | DMX512-A controller | `dmx512.asm` | 1 | 38 | `test_dmx512.py` | 250 kbaud, break 100 us, MAB 16 us, packets of any length up to 513 bytes (the 513-byte packet is exercised only in the sigrok scenario; the cocotb tests use up to 101), padded to the 1204 us minimum; [walkthrough](docs/NEW_PROTOCOL.md) |
 | CAN 2.0A node | `can.asm` | 1 | 480 | `test_can.py`, `sw/tests/test_can_fetch.py` (prefetch byte-spacing sweeps on the golden model) | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
-All 111 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests,
-91 single-protocol tests and 10 concurrency tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
+All 112 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests,
+92 single-protocol tests and 10 concurrency tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
 loop is bounded (`.bound`). The next-frame prefetch is split into a header part and data parts, each inside one tick interval of the
 intermission and no pop inside a tick window waits for the host, so every `@` has non-negative slack at all supported rates. The cost: with 5 or 6 data bytes the next SOF can start up to 0.5 bit after the 3-bit intermission, and with 7 or 8 bytes it waits for the host to push them (the TX FIFO holds 8 entries); CAN only fixes a minimum intermission.

@@ -21,7 +21,8 @@
 ; Timing  : two ticks per bit, a tick is half an SCK period. CPHA=0: tick 1 = `in` + leading edge, tick 2 = `out` of the
 ;           next bit + trailing edge (bit 7 is put on MOSI before the first edge). CPHA=1: the same two ticks, entered in
 ;           the other order. Edges use `side=t` (toggle) so one loop serves all four modes.
-;           Longest path between two `@` is 1 instruction, between bytes the grid is restarted with `sync`.
+;           Longest path between two `@` is 1 instruction, between bytes the grid is restarted with `sync`, placed so that
+;           the first edge of the next byte comes one half period after the last edge of the previous one (see BE below).
 
 .equ MODE   0
 .equ SCK_HZ 1000000
@@ -33,6 +34,19 @@
 .equ PER    (HQ >> 8)
 .equ FRC    (HQ & 255)
 .period PER
+; Byte boundary inside a frame: the next byte starts a half period after the last edge, as at any other edge. The grid is
+; restarted with SYNC (the FIFO may have stalled), whose phase takes 5..127 cycles, so a long half period is made up with
+; two DLYs (1..255 cycles each) before it. BE is the number of cycles from the last edge to the first of them (measured:
+; test_spi.py checks every half period against the configured one). At rates where the half period is shorter than BE + 7 the
+; boundary is longer than a half period (the fastest path through the code).
+.equ HC     (PER + ((FRC + 255) >> 8))               ; half period in whole cycles, rounded up
+.equ BE     4
+.equ BW     (HC - BE)                                ; cycles to fill from the first DLY to the next tick
+.equ BM     (5 + ((BW - 2 - 5) & ~((BW - 2 - 5) >> 16)))            ; max(BW - 2, 5)
+.equ BP     (127 + ((BM - 127) & ((BM - 127) >> 16)))               ; min(BM, 127): the SYNC phase
+.equ BR     (2 + ((BW - BP - 2) & ~((BW - BP - 2) >> 16)))          ; max(BW - BP, 2): cycles of the two DLYs
+.equ BA     (BR / 2)
+.equ BB     (BR - BA)
 
         li   r0, PER
         mts  period, r0
@@ -47,7 +61,7 @@ idle:   pull                        ; first byte of a frame (stalls until the ho
         setp d1=0                   ; CS_n low
         dly  CS_SETUP
 byte:   sync 5                      ; start a tick grid; 5 cycles of CS / MOSI setup before the first edge
-        jmp  (PRE0 + CPHA * (LB - PRE0))
+go:     jmp  (PRE0 + CPHA * (LB - PRE0))
 PRE0:   out  d0                     ; CPHA=0 only: bit 7 on MOSI before the first edge
 LA:     @in  i0, side=t             ; CPHA=0: sample + leading edge.  CPHA=1: sample + trailing edge
         br   bd, done               ; 8 bits in
@@ -61,4 +75,7 @@ done:   @tgl ((1 - CPHA) << 4)      ; CPHA=0: the last trailing edge. CPHA=1: SC
         jmp  idle
 more:   push
         pull                        ; next byte of the frame
-        jmp  byte
+        dly  BA
+        dly  BB
+        sync BP
+        jmp  go

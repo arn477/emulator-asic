@@ -25,9 +25,9 @@ from models.i2c import I2cController, I2cEeprom
 from models.spi import SpiController, SpiTarget
 from models.uart import UartRx, UartTx, _now_ps, _sleep_until
 from test_bridge import watch
-from test_can import host_frame, record, rnd_frame, std_rec
+from test_can import edge_limit_ns, host_frame, record, rnd_frame, std_rec
 from test_i2c import ADDR, SPEEDS, RefEeprom, scenario, setup_ctrl, setup_target, target_scenario, window_mem
-from test_spi import recv_frame, rand_bytes
+from test_spi import check_half_periods, recv_frame, rand_bytes
 from test_uart import payload
 
 
@@ -105,9 +105,7 @@ async def run_set(dut, agents, name, spi_div=8, on_chip=None):
 
 # ----------------------------------------------------------------------------------------------- agents
 
-SPI_MAX_HZ = 7_500_000     # documented limit of spi_ctrl.asm (README): the model fails any SCK period shorter than this.
-# (At the byte boundaries of a frame the firmware restarts its tick grid, so the SCK period there is shorter than the
-# configured one, e.g. 667 ns at a configured 1 MHz; it never gets below the documented maximum.)
+
 
 class UartTxAgent(Agent):
     """uart_tx.asm: the host streams bursts of bytes, UartRx decodes the pin (data and edge positions)."""
@@ -180,7 +178,7 @@ class SpiCtrlAgent(Agent):
         await c.route_out(mosi, self.lane, "d0")
         await c.route_in(self.lane, i0=miso)
         self.replies = [rand_bytes(self.seed + 100 + f, self.n) for f in range(self.frames)]
-        self.model = SpiTarget(c, sck, mosi, miso, csn, mode=self.mode, max_hz=SPI_MAX_HZ,
+        self.model = SpiTarget(c, sck, mosi, miso, csn, mode=self.mode, max_hz=self.hz * 1.001,
                                tx_data=self.reply_for)
 
     def reply_for(self, txn, i, rx):
@@ -205,10 +203,11 @@ class SpiCtrlAgent(Agent):
             assert [b for _, b in got] == self.replies[f], f"SPI {self.hz} Hz: host read {[b for _, b in got]} want {self.replies[f]}"
             assert [t for t, _ in got] == [0] * (self.n - 1) + [1], f"tags {got}"
         assert not self.model.errors, self.model.errors
+        check_half_periods(self.model, self.hz, f"mode {self.mode} ")
 
     def summary(self):
         return (f"SPI controller mode {self.mode} {self.hz / 1e6:g} MHz on {','.join(self.pins)}, {self.frames} frames of "
-                f"{self.n} bytes, min SCK period {self.model.min_period_ns:.1f} ns")
+                f"{self.n} bytes, min SCK period {self.model.min_period_ns:.1f} ns, high {self.model.min_high_ns:.1f} low {self.model.min_low_ns:.1f}")
 
 
 class SpiTargetAgent(Agent):
@@ -298,18 +297,14 @@ class CanAgent(Agent):
     frames are checked at the model (ID, DLC, data, ACK) and in the chip's report (0x10); the model's frames are
     checked in the chip's receive records."""
 
-    def __init__(self, lane, tx, rx, baud, frames, seed, ndata=None, max_tx_data=8, poll=300, ppm=0):
-        self.lane, self.tx, self.rx, self.baud, self.ppm = lane, tx, rx, baud, ppm
+    def __init__(self, lane, tx, rx, baud, frames, seed, ndata=None, max_tx_data=8, poll=300):
+        self.lane, self.tx, self.rx, self.baud = lane, tx, rx, baud
         self.frames, self.seed, self.ndata, self.max_tx_data, self.poll = frames, seed, ndata, max_tx_data, poll
 
     async def setup(self, c):
         await c.route_out(self.tx, self.lane, "d0")
         await c.route_in(self.lane, i0=self.rx)
-        # As test_can.py: with ppm == 0 the model's edge limit is 3 %, with a clock error 7 % (the grid of the model
-        # drifts against the chip's edges). At 1 Mbit/s the chip's own edges are up to 2 cycles (3.4 %) off the
-        # model's grid even with ppm == 0, alone on the chip too (test_can.tx_frames(dut, 1000000, 0, ...) fails the
-        # 3 % limit), so the 1 Mbit/s runs here use the +-0.5 % of test_tx_1m_minus / test_rx_1m_plus.
-        self.node = CanNode(c, self.tx, self.rx, self.baud * (1 + self.ppm * 1e-6), tol_pct=3.0 if self.ppm == 0 else 7.0)
+        self.node = CanNode(c, self.tx, self.rx, self.baud, tol_ns=edge_limit_ns(self.baud, 0))   # one clock cycle
         await c.load_asm(self.lane, "can.asm", reset=True, BAUD=self.baud)
 
     async def run(self, c):
@@ -338,8 +333,8 @@ class CanAgent(Agent):
                 assert await record(c, 20000, self.lane, self.poll) == [0x10]
 
     def summary(self):
-        return (f"CAN {self.baud // 1000} kbit/s{f' ({self.ppm / 1e4:+g} % clock error)' if self.ppm else ''} on "
-                f"{self.tx}/{self.rx}, {self.frames} frames, both directions, max edge error {self.node.max_edge_err_ns:.1f} ns")
+        return (f"CAN {self.baud // 1000} kbit/s on {self.tx}/{self.rx}, {self.frames} frames, both directions, "
+                f"max edge error {self.node.max_edge_err_ns:.1f} ns (limit {self.node.tol_ns:.1f})")
 
 
 # ----------------------------------------------------------------------------------------------- nominal rates
@@ -408,7 +403,7 @@ async def test_stress_controllers(dut):
         UartRxAgent(0, "ui4", 3_000_000, burst=8, period_us=300, bursts=6, seed=40, poll=600),
         SpiCtrlAgent(1, ("uo3", "uo4", "uo5", "ui3"), 7_500_000, 0, n=8, period_us=150, frames=12, seed=41, poll=600),
         I2cCtrlAgent(2, "1M", "uio0", "uio1", seed=42, rounds=2, poll=900),
-        CanAgent(3, "uio2", "uio3", 1_000_000, frames=6, seed=43, ndata=8, max_tx_data=6, poll=600, ppm=-5000),
+        CanAgent(3, "uio2", "uio3", 1_000_000, frames=6, seed=43, ndata=8, max_tx_data=6, poll=600),
     ], "stress controllers")
 
 
@@ -416,10 +411,10 @@ async def test_stress_controllers(dut):
 async def test_stress_targets(dut):
     """UART transmitter 3 Mbaud, SPI target 5 MHz, I2C target 1 MHz, CAN 1 Mbit/s, all at once."""
     await run_set(dut, [
-        UartTxAgent(0, "uo2", 3_000_000, burst=8, period_us=60, bursts=16, seed=44, tol_pct=5.0),
+        UartTxAgent(0, "uo2", 3_000_000, burst=8, period_us=60, bursts=16, seed=44),
         SpiTargetAgent(1, ("ui5", "ui6", "ui7", "uo3"), 5_000_000, n=8, period_us=100, frames=12, seed=45, poll=300),
         I2cTargetAgent(2, "1M", "uio0", "uio1", seed=46),
-        CanAgent(3, "uio2", "uio3", 1_000_000, frames=6, seed=47, ndata=8, max_tx_data=6, poll=300, ppm=-5000),
+        CanAgent(3, "uio2", "uio3", 1_000_000, frames=6, seed=47, ndata=8, max_tx_data=6, poll=300),
     ], "stress targets")
 
 

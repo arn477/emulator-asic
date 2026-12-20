@@ -235,10 +235,11 @@ class CanDecoder:
 # ------------------------------------------------------------- cocotb model
 class CanNode:
     def __init__(self, chip, tx_pin_of_chip, rx_pin_of_chip, bitrate, sample_point=0.75,
-                 tol_pct=3.0, ack=True):
+                 tol_pct=3.0, ack=True, tol_ns=None):
         self.chip, self.tx, self.rx = chip, tx_pin_of_chip, rx_pin_of_chip
         self.bit_ps = 1e12 / bitrate
         self.sp, self.tol_pct, self.ack = sample_point, tol_pct, ack
+        self.tol_ns = tol_ns   # when given, the limit on the edge error in ns instead of tol_pct (a fraction of the bit)
         self._lvl = 1
         self._t, self._v = [], []
         self._ptr = 0
@@ -311,9 +312,14 @@ class CanNode:
         self._ptr = bisect.bisect_right(self._t, ts)
         self.max_edge_err_ns = max(self.max_edge_err_ns, max_err / 1000.0)
         self.max_edge_err_pct = max(self.max_edge_err_pct, 100.0 * max_err / self.bit_ps)
-        assert self.max_edge_err_pct <= self.tol_pct, \
-            "CAN: edge error %.1f ns = %.2f%% of bit (limit %.1f%%)" % (
-                self.max_edge_err_ns, self.max_edge_err_pct, self.tol_pct)
+        if self.tol_ns is not None:
+            assert self.max_edge_err_ns <= self.tol_ns, \
+                "CAN: edge error %.1f ns = %.2f%% of bit (limit %.1f ns)" % (
+                    self.max_edge_err_ns, self.max_edge_err_pct, self.tol_ns)
+        else:
+            assert self.max_edge_err_pct <= self.tol_pct, \
+                "CAN: edge error %.1f ns = %.2f%% of bit (limit %.1f%%)" % (
+                    self.max_edge_err_ns, self.max_edge_err_pct, self.tol_pct)
         self.frames.append(r)
         return r
 

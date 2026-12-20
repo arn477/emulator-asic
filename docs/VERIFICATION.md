@@ -77,10 +77,10 @@ the statement "no human review is claimed" above and below is no longer true.
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 40 planted RTL bugs, each must be detected (39 by the lockstep, one by the lane block tests) |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 111 cocotb tests against independent bus models (10 of them with four protocols at once, section 9), see the table in section 5 |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 112 cocotb tests against independent bus models (10 of them with four protocols at once, section 9), see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 35 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
-| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 146 cocotb and block tests x 3 seeds (the CI run passes `--seed-base` = the run number, so the seeds change from run to run; a failure prints its seed) on Verilator with random initial values in every flop and memory: 0 failed |
+| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 147 cocotb and block tests x 3 seeds (the CI run passes `--seed-base` = the run number, so the seeds change from run to run; a failure prints its seed) on Verilator with random initial values in every flop and memory: 0 failed |
 | Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, every async input (host SCK/MOSI/CS_n, `rst_n`, the protocol pins) only through its named synchroniser flop, unreset flops only from `scripts/noreset_allowlist.txt` |
 | Lint, coverage | `scripts/lint.sh`, `scripts/coverage.py` (CI: `lint`, `coverage`) | Verilator lint with commented waivers; coverage numbers in [COVERAGE.md](COVERAGE.md) |
 | Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | The 33 tests of `test/gl_tests.txt` on the synthesized netlist |
@@ -222,12 +222,12 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_bridge.py` | 4: UART to SPI bridge at two speeds, byte-match trigger at two delays | `bridge_*`, `trigger_*` | `models/uart.py`, `models/spi.py` |
 | `test_dmx512.py` | 4: DMX512 packets with padding to the minimum packet time, a 101-slot gapless packet, a slow host (marks between slots), and the negative test that the 15 and 20 Mbaud builds are rejected by the static checker and set `LATE` while 12 Mbaud is accepted and clean (`docs/NEW_PROTOCOL.md`) | `dmx512` | `models/dmx512.py` |
 | `test_concurrent.py` | 10: four protocols at once on the four lanes, in nine combinations at nominal and maximum rates, with lane links, with reprogramming through the memory port, and a negative control (section 9) | `uart_tx`, `uart_rx`, `spi_ctrl`, `spi_target`, `i2c_ctrl`, `i2c_target`, `can`, `bridge_*`, `trigger_*` | `models/uart.py`, `models/spi.py`, `models/i2c.py`, `models/can.py` |
-| `test_can.py` | 23: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
+| `test_can.py` | 24: RX at 500k, 1M and 125k with clock offsets; TX at three rates and at 1M with no clock error (edges within one clock cycle); no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
 
-(Counts are of `def test_*` functions in the files; they add up to the 111 that `py test/run.py` reports, with the 3 tests of `test_published.py`, section 8.)
+(Counts are of `def test_*` functions in the files; they add up to the 112 that `py test/run.py` reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `111 tests, 0 failed` (166 s on an 18-core machine; `test_concurrent.py` is the longest module, about 150 s in one process).
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `112 tests, 0 failed` (179 s on an 18-core machine with another job running; `test_concurrent.py` alone, in one process, is 127 s and the longest module).
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -253,7 +253,7 @@ for `test_*.py` edits (a 45-minute hardening run each).
   sequence. Checked locally on the netlist of the `tt_submission` artifact of gds run 50563759669 (main, PR #7), with the
   PDK cell models of the container: 32 of 32 passed in 872 s (about 15 minutes), measured before the 33rd test (the concurrent one) was added; that test was not run on the post-layout netlist locally, only pre-layout (72 s in a 4-test parallel run), so the post-layout `gl_test` time grows by about that much.
 
-The whole suite as it was then (82 tests; it has 111 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
+The whole suite as it was then (82 tests; it has 112 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
 failed. The cause was in the test, not the netlist: it watches the two Ethernet TX pins and measured gaps from every
 instant at which the differential level was 0. In a zero-delay gate-level simulation `uo2` can change one delta cycle before
 `uo3`, which shows as a level of 0 that lasts zero time. The test now keeps only the settled level of each instant, and passes
@@ -328,7 +328,7 @@ selectors four different sources at once, and links and the memory port run besi
 
 | Test | Lane 0 | Lane 1 | Lane 2 | Lane 3 | Host port busy |
 |---|---|---|---|---|---|
-| `test_nominal_controllers` | UART TX 115200 | SPI controller mode 0, 1 MHz | I2C controller 400 kHz | CAN 500 kbit/s | 54 % |
+| `test_nominal_controllers` | UART TX 115200 | SPI controller mode 0, 1 MHz | I2C controller 400 kHz | CAN 500 kbit/s | 55 % |
 | `test_nominal_targets` | UART RX 115200 | SPI target 2 MHz | I2C target 400 kHz | CAN 500 kbit/s | 63 % |
 | `test_nominal_uart_duplex` | UART TX 115200 | UART RX 115200 | SPI controller mode 3, 2 MHz | I2C controller 100 kHz | 78 % |
 | `test_four_uarts` | UART TX 115200 | UART TX 921600 | UART RX 230400 | UART RX 3 Mbaud | 65 % |
@@ -382,16 +382,36 @@ shows as lost data and not as `LATE`: `uart_rx.asm` stalls on a push to a full F
 issues an `@` late, which is why the negative control (`test_starved_lane_loses_data_and_the_others_do_not`) asserts on the data and
 not on `FAULT`, and why the data checks, not the `FAULT` read, are what every test relies on for the UART receiver.
 
-**What running together did and did not change.** No RTL or firmware bug was found by these tests and `src/` and `fw/` are
-unchanged. The 4 lanes, the crossbar and the shared host port behaved as they do alone. Two properties of single-lane behaviour
-that the model limits made visible, neither caused by concurrency (both reproduce with the lane alone):
+**What running together did and did not change.** Concurrency itself exposed no RTL fault: the four lanes, the crossbar and the
+shared host port behaved as they do alone, and `src/` is unchanged. Making the tests check the timing limits of the models
+strictly (one clock cycle at every rate, no per-rate tolerance) exposed two firmware defects that reproduce with the lane alone,
+which were fixed in this PR, and one open issue:
 
-- At 1 Mbit/s the CAN lane's own edges are up to 2 cycles (33.4 ns, 3.3 % of a bit) off the model's bit grid at 0 ppm, over
-  the 3 % limit the 500 kbit/s tests use. `test_can.py` avoids it at 1 Mbit/s with a model clock 0.5 % off (7 % limit); the
-  concurrent 1 Mbit/s runs do the same, so this limit is no tighter than the existing tests.
-- `spi_ctrl.asm` restarts its tick grid between the bytes of a frame, so the SCK period at a byte boundary is shorter
-  than the configured one (667 ns at a configured 1 MHz and 366.7 ns at 2.5 MHz, where the configured period is 1000 and 400 ns; equal to the configured one at 7.5 MHz). The SPI model in the concurrent tests
-  therefore enforces the documented maximum of 7.5 MHz (133.3 ns) instead of the configured rate.
+- **Fixed: `can.asm` put the SOF edge 2 cycles after the bit grid.** After `sync 1/1`, `wait.t !p0` consumes the tick, `br !z`
+  and `out d0, run` issue 2 cycles later, so the SOF was 2 cycles late and the first bit was P-2 cycles long (58 cycles at 1 Mbit/s); every later edge was exactly on the tick grid. The
+  CAN model measured the chip's edges 33.5 ns (3.35 % of a bit) off at 1 Mbit/s and 33.8 ns (1.7 %) at 500 kbit/s with no clock
+  error; `test_can.py` hid this with a 3 % / 7 % tolerance chosen by ppm. The grid is now re-anchored on the SOF edge itself
+  (`dly`, `sync 3/4`: the first bit is P cycles at every rate, including 125 kbit/s where P exceeds the 127 of `sync`'s phase), and
+  the `dly` before the next frame's SOF was shortened by the same 2 cycles, so the SOF-to-SOF spacing of back-to-back frames did not change
+  (101.54 bits at 1 Mbit/s with 6 data bytes before and after). Measured, 0 ppm, edge error of every edge of 8 frames: 0.4 ns at 1 Mbit/s and
+  0.7 ns at 500 kbit/s (was 33.5 / 33.8 ns). The tolerance in `test_can.py` is now one clock cycle (16.7 ns) plus, for a
+  model clock with a clock error, the drift of its grid over the longest recessive run (`edge_limit_ns`); the new `test_tx_1m` is the
+  1 Mbit/s case with no clock error. With the old firmware `test_tx_1m` and `test_tx_500k` fail (33.5 and 33.8 ns against 16.7).
+  The file stays at 480 words (the variables fit in 1..13, so the code now starts at 14; at 125 kbit/s it is 481, as before this change).
+- **Fixed: `spi_ctrl.asm` made the SCK phase at a byte boundary 10 cycles instead of the half period.** Between two bytes of a
+  frame the lane re-ran `sync 5`, so the phase before the next byte's first edge was 166.7 ns (10 cycles) at every configured rate
+  (a period of 667 ns at a configured 1 MHz, a low phase of 167 ns instead of 5 us at 100 kHz). The next byte now
+  starts one half period after the last edge (`dly`, `dly`, `sync` sized from the half period; BE in the file). `test_spi.py`
+  checks every high and low phase the target saw against the configured half period (`check_half_periods`, in
+  `test_ctrl_modes`, `test_ctrl_rates` and the concurrent tests): measured minimum equal to the configured half period in all four modes at
+  100 kHz, 1, 2.5, 4 (a half period of 7.5 cycles), 5 and 7.5 MHz. With the old firmware `test_ctrl_modes`, `test_ctrl_rates` and
+  `test_nominal_controllers` fail (low 166.7 ns against 500 ns at 1 MHz). The model in the concurrent tests enforces the configured rate
+  again (the earlier version of this PR had loosened it to the 7.5 MHz maximum).
+- **Open: `uart_rx.asm` loses data silently when the RX FIFO is full.** The firmware stalls on `push` into a full FIFO, restarts on the
+  next start bit and sets no flag (`LATE` and `FAULT` stay 0): a host that does not drain the lane in time loses bytes without any
+  indication. `test_starved_lane_loses_data_and_the_others_do_not` demonstrates it. Fixing it needs an RTL change (an overflow flag
+  for pushes that stall) and is not part of this PR, because `lane.sv` is being split in another branch. Until then the receive tests rely
+  on comparing the data, and a real host must drain the RX FIFO within 8 byte times.
 
 **Bridge latency under load.** The UART to SPI bridge's CS_n fall came 6.6 to 7.6 cycles after the centre of the last data bit
 with the host port 44 % busy serving I2C and CAN, and with the second link pair running, the same as alone (the test asserts under 12). The
@@ -420,6 +440,11 @@ what the test sent, the CRC-15 of every CAN frame included).
   `WAIT.T` timeout or a write to the timer registers, `LATE == 0` is not proved to mean "on the grid". ISA.md states the
   guarantee without these conditions.
 - **FIFO stalls are outside the static timing check** (they are listed as assumptions in the assembler's output; `.bound` is an author assertion; the checker's soundness is tested against the golden model on random programs and on deterministic wait.t shapes (wait loops, a wait entered after its tick) in `sw/tests/test_timing_soundness.py`, not proved; `.targets` and `.bound` are author claims) and `lane_latek` is bounded to 24 cycles.
+- **The `RUN` and memory-port locks in `Chip` are never contended by a second task.** In every concurrent test at most one task uses
+  `RUN` or the memory port (lane 3 of `test_reprogram_while_running`, the I2C target's memory windows elsewhere). What is exercised, only in
+  `test_reprogram_while_running`, is that these multi-transaction sequences stay intact while the other lanes' FIFO traffic is interleaved on
+  the same SPI port (the per-transaction lock). Two tasks writing `RUN` or `MEMLANE` at once are not tested.
+- **`uart_rx.asm` drops bytes silently when its RX FIFO is full** (no flag, `FAULT` stays 0; section 9, open issue). It needs an RTL change.
 - **Concurrency is tested for the combinations of section 9 only**, at frame rates the host port can serve (section 9 has the
   arithmetic); not every pair of firmware files, not USB, Ethernet, JTAG/SWD or the other protocols, and not a continuous
   stream at the full wire rate on all four lanes, which the host SPI port (937.5 kB/s) cannot feed.
@@ -438,7 +463,7 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 ```
 . scripts/env.sh
 (cd sw && python3 -m unittest discover -s tests)   # 187 tests
-py test/run.py                                     # 111 protocol tests
+py test/run.py                                     # 112 protocol tests
 py test/run.py --blocks                            # 35 lane block tests
 py scripts/sigrok_check.py                         # needs sigrok-cli; about 3.5 minutes
 py scripts/lockstep.py --seeds 64 --cycles 8000
