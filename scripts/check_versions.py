@@ -91,11 +91,13 @@ INSTALL = re.compile(r"\b(apt(-get)?|dpkg|pip3?|uv\s+pip|dnf|yum|brew|nix-env|co
 #   iverilog | vvp | cocotb       the tools themselves (cocotb drives Icarus through vvp)
 #   uv sync | pip install -r test/requirements.txt   installs cocotb for the test suite; no job installs it to not simulate
 #   test/run.py                  the runner for all cocotb tests (also used as `py test/run.py`)
-#   cd test && make | make -C test   test/Makefile is the cocotb Makefile; a bare `make` elsewhere (docs, echo, a step
-#                                name) is not a simulation, so it is not matched
+#   cd/pushd test, working-directory: test, make -C test, make -f test/Makefile, make --directory=test
+#                                test/ holds only the cocotb suite (Makefile, tb.v, harness, models), so working in it
+#                                means simulating. A bare `make` elsewhere (docs, echo, a step name) is not matched.
 NEEDS_IVERILOG = re.compile(
     r"\b(iverilog|vvp|cocotb)\b|uv sync|pip install -r test/requirements|test/run\.py"
-    r"|\bcd\s+\.?/?test\b[^\n]*\bmake\b|\bmake\b(\s+-\S+)*\s+-C\s+\.?/?test\b")
+    r"|\b(cd|pushd)\s+\.?/?test\b|working-directory:\s*['\"]?\.?/?test\b"
+    r"|\bmake\b[^\n]*?(-C\s*|--directory[= ]\s*|-f\s*)\.?/?test\b")
 
 
 def scan_text(rel, text, v):

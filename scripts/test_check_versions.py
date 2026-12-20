@@ -85,6 +85,15 @@ class Scan(unittest.TestCase):
         self.assertCaught(t, "without ./.github/actions/setup-iverilog")
         self.assertCaught(t.replace("cd test && make", "make -C test"), "without ./.github/actions/setup-iverilog")
 
+    def test_other_ways_into_test_dir(self):
+        base = GOOD.replace("      - uses: ./.github/actions/setup-iverilog\n", "")
+        forms = ["      - run: |\n          cd test\n          make clean\n          make\n",
+                 "      - working-directory: test\n        run: make\n",
+                 "      - run: make -f test/Makefile\n", "      - run: make GATES=yes -C test\n",
+                 "      - run: make -Ctest\n", "      - run: make --directory=test\n", "      - run: pushd test; make\n"]
+        for form in forms:
+            self.assertCaught(base.replace("      - run: uv sync --frozen\n", form), "without ./.github/actions/setup-iverilog")
+
     def test_unrelated_make_is_not(self):
         t = "jobs:\n  d:\n    steps:\n      - name: make docs\n        run: make html && echo make\n"
         self.assertEqual(scan(t), [])
