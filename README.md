@@ -277,7 +277,9 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 ## Use of AI tools
 
 The initial design and its integration were done with Claude (Claude Code). Claude Sonnet subagents wrote firmware, models,
-tests and proofs in parallel, each working from [docs/ISA.md](docs/ISA.md). Because all of these are the same model family,
+tests and proofs in parallel, each working from [docs/ISA.md](docs/ISA.md). A second phase (audit, verification infrastructure, place and route,
+timing closure, FPGA CI) was done the same way in a Claude Code session directed by the authors, who chose what to act on
+and approved each pull request; see [docs/VERIFICATION.md](docs/VERIFICATION.md#second-phase-audit-implementation-and-hardening-december-2026). Because all of these are the same model family,
 agreement between the RTL, the golden model, the proofs and the tests is weaker evidence than it would be with independent
 human authors; [docs/VERIFICATION.md](docs/VERIFICATION.md#how-ai-tools-were-used) describes the consequences and the
 limits. The authors' own contribution and review are described in the same place (section "Authors' contribution and
