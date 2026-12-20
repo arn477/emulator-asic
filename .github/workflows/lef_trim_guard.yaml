@@ -13,6 +13,8 @@ on:
       - 'scripts/magic_drc_summary.py'
       - 'scripts/fit_layer_rc.py'
       - 'src/config.json'
+      - '.github/actions/setup-ihp-views/action.yml'
+      - '.devcontainer/versions.env'
       - '.github/workflows/lef_trim_guard.yaml'
   pull_request:
     paths:
@@ -25,51 +27,30 @@ on:
       - 'scripts/magic_drc_summary.py'
       - 'scripts/fit_layer_rc.py'
       - 'src/config.json'
+      - '.github/actions/setup-ihp-views/action.yml'
+      - '.devcontainer/versions.env'
       - '.github/workflows/lef_trim_guard.yaml'
   workflow_dispatch:
 jobs:
   lef_trim_guard:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      # The signoff PDK: IHP-Open-PDK commit that LibreLane 3.1.0rc1's ciel installs for the gds job
-      # (ciel version e73adb40..., see the "pdk" line of the gds job's log).
-      SIGNOFF_PDK_REF: e73adb4045731ddec21634146d536380057f6a26
-      # The pin of .devcontainer/Dockerfile and gl_smoke.yaml.  It carries no SRAM views, but must not differ
-      # in the macro this project uses; checked below so that the two pins cannot drift apart unnoticed.
-      DEV_PDK_REF: b1dafc43fb0553f475d27e8550d56bda2540f64c
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
       - name: The metrics gate itself (scripts/check_pd_metrics.py) catches what it should
         run: python3 scripts/check_pd_metrics.py --selftest
       - name: A power-grid check that did not run or did not complete counts as a violation (scripts/pdn_grid_status.py)
         run: python3 scripts/pdn_grid_status.py --selftest
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
-      - name: Fetch the SRAM views of the signoff PDK
-        run: |
-          git clone --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git /tmp/pdk
-          cd /tmp/pdk
-          git sparse-checkout init --cone
-          git sparse-checkout set ihp-sg13g2/libs.ref/sg13g2_sram
-          git fetch -q origin "$SIGNOFF_PDK_REF" "$DEV_PDK_REF"
-          git checkout -q "$SIGNOFF_PDK_REF"
-          # ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram is a symlink to the sg13g2 views
-          test "$(git cat-file -p "$SIGNOFF_PDK_REF:ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram")" = ../../ihp-sg13g2/libs.ref/sg13g2_sram
-          mkdir -p /tmp/sram
-          ln -sfn /tmp/pdk/ihp-sg13g2/libs.ref/sg13g2_sram/gds /tmp/sram/gds
-          ln -sfn /tmp/pdk/ihp-sg13g2/libs.ref/sg13g2_sram/lef /tmp/sram/lef
-      - name: The two PDK pins have identical views of the macro
-        run: |
-          cd /tmp/pdk
-          n=RM_IHPSG13_1P_256x16_c2_bm_bist
-          for f in gds/$n.gds lef/$n.lef; do
-            a=$(git rev-parse "$SIGNOFF_PDK_REF:ihp-sg13g2/libs.ref/sg13g2_sram/$f")
-            b=$(git rev-parse "$DEV_PDK_REF:ihp-sg13g2/libs.ref/sg13g2_sram/$f")
-            echo "$f signoff=$a dev=$b"
-            test "$a" = "$b"
-          done
+          python-version: ${{ env.PYTHON_VERSION }}
+      # IHP_PDK_REF is the commit the signed-off gds run used (the gds job checks tt_submission/pdk.json against it), and
+      # the one the dev container uses, so there is a single PDK pin for the macro.
+      - name: SRAM views of the signed-off PDK
+        uses: ./.github/actions/setup-ihp-views
+        with:
+          sram: 'true'
       - name: Removed OBS area has no real Metal4, Via3, Via4 or Metal5
         run: |
           python -m pip install --quiet klayout

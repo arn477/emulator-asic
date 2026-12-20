@@ -45,9 +45,9 @@ they do different jobs:
 - **The trim is checked against the GDS in CI.** `scripts/check_lef_trim.py` (job `lef_trim_guard`) recomputes the removed area from the
   PDK's LEF and intersects it with the macro's flattened GDS: Metal4 (50/0), Via3 (49/0), Via4 and Metal5 inside it must all be empty
   (measured: 0.000 um2 of Metal4 and of Via3), the removed area must not be empty, and the PIN sections must be unchanged. It reads
-  `RM_IHPSG13_1P_256x16_c2_bm_bist` at IHP-Open-PDK `e73adb40...`, the version the gds job's LibreLane 3.1.0rc1 installs through ciel. The
-  devcontainer and `gl_smoke` pin `b1dafc43...` (they carry no SRAM views); the guard checks that the macro's GDS and LEF are the same
-  blobs at both commits, so the pins cannot drift apart for this macro unnoticed. If a PDK update changes the abstract, the guard fails
+  `RM_IHPSG13_1P_256x16_c2_bm_bist` at `IHP_PDK_REF` of `.devcontainer/versions.env`. That is now the single PDK pin: the gds job fails
+  if the commit that LibreLane's ciel installed (`tt_submission/pdk.json`) differs from it, and the dev container and the other jobs use it too, so the earlier
+  mismatch (container `b1dafc43...`, gds flow `e73adb40...`) no longer exists; the guard fetches the views through the `setup-ihp-views` action (`sram: true`). If a PDK update changes the abstract, the guard fails
   rather than the trim silently removing something real.
 
 The approach (the LEF trim, the stripe extension and the `SramClassic` flow) is taken from Ken Pettit's
