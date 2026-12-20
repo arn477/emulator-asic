@@ -186,8 +186,8 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
 | CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header) |
 
-All 79 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-69 protocol tests. `can.asm` gives 6 timing-checker warnings (5 "unanchored" `@` instructions and 1 path with an unanchored
+All 82 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
+72 protocol tests. `can.asm` gives 6 timing-checker warnings (5 "unanchored" `@` instructions and 1 path with an unanchored
 loop), so its timing is not statically proven; nothing reports a violation.
 
 Two demos use lanes together (`test_bridge.py`):
@@ -218,6 +218,8 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 |---|---|
 | `sw/tests/` | Unit tests of the toolchain, plus `test_parity.py`, which checks that `isa.sv` and the RTL register decode match `isa.py` and `regs.py` |
 | `test/` | cocotb tests: `test_*.py` protocol and host tests against the independent device models in `models/` (with simulator-free self-tests, `models/selftest_*.py`), shared `harness.py`, runner `run.py` (`--blocks`, `--gl`, `--smoke`). `Makefile`, `tb.v` and `requirements.txt` are the Tiny Tapeout contract. |
+| `test/xcheck_scenarios.py`, `scripts/sigrok_check.py` | Independent cross-check: scenarios dump the pin levels to VCD and sigrok's protocol decoders (not written by us) decode them (CI entry `sigrok`) |
+| `test/published_vectors.py`, `test/test_published.py`, `sw/tests/test_published.py`, `test/blocks/lane/test_published.py` | Known-answer vectors from published sources (RevEng CRC catalogue, USB-IF CRC paper, a captured Ethernet frame) against the golden model, the RTL CRC unit and the firmware; sources cited in the first file |
 | `test/blocks/` | Component tests: the lane on its own, compared with the golden model every cycle |
 | `test/lockstep/`, `scripts/lockstep.py` | Random programs run on the RTL and the golden model, compared cycle by cycle |
 | `formal/`, `scripts/formal.sh` | SymbiYosys proofs; `teeth.py` checks that the proofs catch injected bugs |

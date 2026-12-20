@@ -44,6 +44,11 @@ RUN set -eux; \
     rm -rf .git; \
     test -f ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib
 
+# sigrok-cli (+ libsigrokdecode): independent protocol decoders for scripts/sigrok_check.py. Same apt package as the
+# `sigrok` job in .github/workflows/verify.yaml. Kept after the expensive layers so they stay cached.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sigrok-cli \
+    && rm -rf /var/lib/apt/lists/*
+
 # The suite goes LAST on PATH so its bundled Python does not hide the one with cocotb (same as CI).
 ENV PDK_ROOT=/opt/pdk \
     PDK=ihp-sg13cmos5l \

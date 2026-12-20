@@ -73,6 +73,45 @@ def _bits(handle):
     return [1 if c == "1" else 0 if c == "0" else None for c in reversed(s)]
 
 
+class VcdRecorder:
+    """Minimal VCD writer for a few 1-bit nets (timescale 1 ns)."""
+
+    def __init__(self, path, nets):
+        from cocotb.simtime import get_sim_time
+        self._now = lambda: round(get_sim_time("ps") / 1000)
+        self.nets = dict(nets)
+        self.ids = {n: chr(33 + i) for i, n in enumerate(self.nets)}
+        self.last = {}
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        self.f = open(path, "w", encoding="ascii")
+        self.f.write("$timescale 1 ns $end\n$scope module tb $end\n")
+        for n, i in self.ids.items():
+            self.f.write(f"$var wire 1 {i} {n} $end\n")
+        self.f.write("$upscope $end\n$enddefinitions $end\n")
+        self.t = None
+
+    def sample(self, chip):
+        ch = []
+        for n, pin in self.nets.items():
+            v = chip.pin_raw(pin)
+            c = "x" if v is None else str(v)
+            if self.last.get(n) != c:
+                self.last[n] = c
+                ch.append(f"{c}{self.ids[n]}\n")
+        if ch:
+            t = self._now()
+            if self.t is not None and t <= self.t:
+                t = self.t + 1 if t < self.t else t  # same ns: merge into the current time stamp
+            if t != self.t:
+                self.f.write(f"#{t}\n")
+                self.t = t
+            self.f.writelines(ch)
+
+    def close(self):
+        self.f.write(f"#{self._now() + 1}\n")
+        self.f.close()
+
+
 class Chip:
     def __init__(self, dut):
         self.dut = dut
@@ -87,6 +126,7 @@ class Chip:
         self._kick = Event()
         self._insel = [0] * 8  # shadow of INSEL registers (reset value 0)
         self._levels = {}
+        self._vcd = None  # VcdRecorder or None (opt-in, see vcd_start)
 
     # ------------------------------------------------------------------ pins
 
@@ -178,6 +218,8 @@ class Chip:
             levels = {f"{k}{i}": self.pin_raw(f"{k}{i}") for i in range(8) for k in ("uo", "uio", "ui")}
             if levels != self._levels:
                 self._levels = levels
+                if self._vcd:
+                    self._vcd.sample(self)
                 ev, self._chg = self._chg, Event()
                 ev.set()
             kick = self._kick
@@ -196,6 +238,20 @@ class Chip:
             chars.append("X" if v is None else str(v))
         s = "".join(chars)
         self.dut.uio_in.value = int(s, 2) if "X" not in s else LogicArray(s)
+
+    # ------------------------------------------------------- waveform dump
+
+    def vcd_start(self, path, nets):
+        """Opt-in: records the resolved level of selected pins (what a logic analyser on the pad would see,
+        including open-drain wired-AND and the external models' drive) to a VCD file with 1 ns resolution, for
+        scripts/sigrok_check.py. nets: {vcd_name: pin_name}; X/Z is written as x. Call after start()."""
+        self._vcd = VcdRecorder(path, nets)
+        self._vcd.sample(self)
+
+    def vcd_stop(self):
+        if self._vcd:
+            self._vcd.close()
+            self._vcd = None
 
     # ------------------------------------------------------------- start up
 
