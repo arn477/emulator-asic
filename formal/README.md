@@ -11,6 +11,7 @@ and read internal signals through hierarchical references (`dut.pend`, `dut.r[i]
 | `lane_props.sv`, `lane.sby` | wrapper + properties for `lane` (one define per task) |
 | `fifo_props.sv`, `fifo.sby` | `sync_fifo` |
 | `spi_props.sv`, `spi.sby` | `host_spi` |
+| `equiv/` , `../scripts/equiv.sh` | equivalence proof of the lane split: `lane_ref.sv` (frozen pre-split `lane`), `lane_equiv.sv` (miter), `equiv.sby` |
 | `teeth.py` | mutation check: breaks a copy of the RTL under `build/formal_teeth/`, requires a failure |
 
 ## Memory abstraction and environment
@@ -59,7 +60,7 @@ an off-grid @ setting LATE, two ticks available, taken BR, taken DJNZ, LD/ST, DL
 WAIT.T timeout, LATE set while running. `fifo_cover` (4 points, incl. tracked entry at position 3 in a full FIFO)
 and `spi_cover` (3 points, incl. CS_n rising with a load outstanding) all reached.
 
-## Teeth (`py formal/teeth.py`, 27 mutants)
+## Teeth (`py formal/teeth.py`, 30 mutants)
 
 Each mutant is applied to a copy of the RTL and must make its task fail (`CAUGHT`):
 T1 S-bit ignores tick / tick not consumed; T2 DLY.T never sets LATE, LATE ignores pend, tick one cycle late, SYNC
@@ -67,7 +68,8 @@ phase off by one, period reload off by one, LATE not sticky, LATE never set (clo
 BR target off by one, OUT stalls on stuff bit, CALL link wrong; T4 paused lane drives outputs, SETP writes `oe`,
 IN touches D0; T5 IN pushes into full FIFO, auto-pull pops empty FIFO, PSH ignores full, MTS OSR loads 9;
 timer TRACK reload off by one; FIFO overwrite when full / pointer skip / level wrong on push+pop; SPI commit not
-gated by load / `is_data` survives CS_n high / two commits per byte.
+gated by load / `is_data` survives CS_n high / two commits per byte; equivalence proof (`formal/equiv`): a one-bit change in
+`lane_alu`, `lane_timer` or `lane_bitio`.
 
 ## Findings
 

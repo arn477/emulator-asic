@@ -191,8 +191,8 @@ module tb_lockstep;
             assign st[g] = {
                 `L.state, `L.pc, `L.r[7], `L.r[6], `L.r[5], `L.r[4], `L.r[3], `L.r[2], `L.r[1],
                 `L.r[0], `L.flag_z, `L.flag_c, `L.lr, `L.osr, `L.ocnt, `L.otag, `L.isr, `L.icnt,
-                `L.last_bit, `L.lvl, `L.run_len, `L.crc, `L.poly, `L.out, `L.oe, `L.period,
-                `L.frac, `L.tcnt, `L.acc, `L.pend, `L.mode, `L.dact, `L.dcnt, `L.late, `L.irq,
+                `L.last_bit, `L.u_bitio.lvl, `L.run_len, `L.crc, `L.poly, `L.out, `L.oe, `L.period,
+                `L.frac, `L.u_timer.tcnt, `L.u_timer.acc, `L.pend, `L.mode, `L.u_timer.dact, `L.u_timer.dcnt, `L.late, `L.irq,
                 `L.evt, `L.halted, `L.now,
                 `C.tx_level[g], (`C.tx_empty[g] ? 9'd0 : `C.tx_head[g]),
                 `C.rx_level[g], (`C.rx_empty[g] ? 9'd0 : `C.rx_head[g])};

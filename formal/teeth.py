@@ -6,19 +6,20 @@
 Run from the repository root with the oss-cad-suite on PATH (. scripts/env.sh)."""
 import argparse, concurrent.futures as cf, os, shutil, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-L, F, S = "lane.sv", "sync_fifo.sv", "host_spi.sv"
+L, T, B, A = "lane.sv", "lane_timer.sv", "lane_bitio.sv", "lane_alu.sv"
+F, S = "sync_fifo.sv", "host_spi.sv"
 # (name, sby file, task, rtl file, old, new)
 M = [
  ("T1 S-bit issues without tick", "lane.sby", "grid", L, "issue   = exec && !stall && (!s_bit || tick_av);", "issue   = exec && !stall;"),
- ("T1 tick not consumed", "lane.sby", "grid", L, "pend <= consume ? (pend && tick) : tick_av;", "pend <= tick_av;"),
+ ("T1 tick not consumed", "lane.sby", "grid", T, "pend <= consume ? (pend && tick) : tick_av;", "pend <= tick_av;"),
  ("T2 DLY.T never sets late", "lane.sby", "late", L, "|| (exec && (op == isa::OP_DLY) && ir[8] && tick_av);", ";"),
- ("T2 late ignores pend", "lane.sby", "late", L, "late   <= (consume && pend && !wait_timeout)", "late   <= (consume && !tick && !wait_timeout)"),
- ("T2 tick one cycle late", "lane.sby", "late", L, "(tcnt == 16'd0);\n    assign tick_av", "(tcnt == 16'd1);\n    assign tick_av"),
- ("T2 SYNC phase off by one", "lane.sby", "late", L, "tcnt <= phase_m1;", "tcnt <= phase;"),
- ("T2 period reload off by one", "lane.sby", "late", L, "tcnt <= period - 16'd1 + {15'd0, acc_sum[8]};", "tcnt <= period + {15'd0, acc_sum[8]};"),
+ ("T2 late ignores pend", "lane.sby", "late", L, "late   <= (consume && pend && !wait_timeout)", "late   <= (consume && !u_timer.tick && !wait_timeout)"),
+ ("T2 tick one cycle late", "lane.sby", "late", T, "(tcnt == 16'd0);\n    assign tick_av", "(tcnt == 16'd1);\n    assign tick_av"),
+ ("T2 SYNC phase off by one", "lane.sby", "late", T, "tcnt <= phase_m1;", "tcnt <= phase;"),
+ ("T2 period reload off by one", "lane.sby", "late", T, "tcnt <= period - 16'd1 + {15'd0, acc_sum[8]};", "tcnt <= period + {15'd0, acc_sum[8]};"),
  ("T2 late sticky lost", "lane.sby", "late", L, "|| (late && !late_clr);", ";"),
  ("T2k late never set (closed-form k-th grid)", "lane.sby", "latek", L, "late   <= (consume && pend && !wait_timeout)", "late   <= 1'b0"),
- ("T3 taken BR stalls a cycle", "lane.sby", "single", L, "isa::OP_WAIT: stall = !cond && !wait_timeout;", "isa::OP_WAIT: stall = !cond && !wait_timeout;\n            isa::OP_BR:   stall = cond && !dact;"),
+ ("T3 taken BR stalls a cycle", "lane.sby", "single", L, "isa::OP_WAIT: stall = !cond && !wait_timeout;", "isa::OP_WAIT: stall = !cond && !wait_timeout;\n            isa::OP_BR:   stall = cond && !u_timer.dact;"),
  ("T3 BR target off by one", "lane.sby", "single", L, "isa::OP_BR:   npc = cond ? pc_rel : pc_inc;", "isa::OP_BR:   npc = cond ? pc_rel + 9'd1 : pc_inc;"),
  ("T3 OUT stalls on stuff bit", "lane.sby", "single", L, "isa::OP_OUT:  stall = !sh_extra && (ocnt == 4'd0);", "isa::OP_OUT:  stall = (ocnt == 4'd0);"),
  ("T3 CALL link wrong", "lane.sby", "single", L, "lr <= pc_inc;", "lr <= pc;"),
@@ -28,8 +29,11 @@ M = [
  ("T5 IN pushes into full FIFO", "lane.sby", "fifo", L, "isa::OP_IN:   stall = !sh_extra && m_apush && in_done && rx_full;", "isa::OP_IN:   stall = 1'b0;"),
  ("T5 autopull pops empty FIFO", "lane.sby", "fifo", L, "(ocnt == 4'd0) && !otag && !tx_empty && !osr_claimed;", "(ocnt == 4'd0) && !otag && !osr_claimed;"),
  ("T5 PSH ignores full", "lane.sby", "fifo", L, "|| ((ms_push || ms_psh) && rx_full);", "|| ((ms_push) && rx_full);"),
- ("T5 MTS OSR loads 9 bits", "lane.sby", "fifo", L, "ocnt <= 4'd8;\n                        otag <= ra[8];", "ocnt <= 4'd9;\n                        otag <= ra[8];"),
- ("TM TRACK reload off by one", "lane.sby", "timer", L, "tcnt <= half_m1;", "tcnt <= half_m1 + 16'd1;"),
+ ("T5 MTS OSR loads 9 bits", "lane.sby", "fifo", B, "ocnt <= 4'd8;\n                        otag <= ra[8];", "ocnt <= 4'd9;\n                        otag <= ra[8];"),
+ ("TM TRACK reload off by one", "lane.sby", "timer", T, "tcnt <= half_m1;", "tcnt <= half_m1 + 16'd1;"),
+ ("EQ ALU ADDI sign extension from bit 6", "equiv/equiv.sby", "corr", A, "{{8{imm[7]}}, imm}", "{{8{imm[6]}}, imm}"),
+ ("EQ timer TRACK reload off by one", "equiv/equiv.sby", "corr", T, "tcnt <= half_m1;", "tcnt <= half_m1 + 16'd1;"),
+ ("EQ bitio CRC tap on bit 1", "equiv/equiv.sby", "corr", B, "(crc[0] ^ sbit)", "(crc[1] ^ sbit)"),
  ("F1 FIFO overwrites when full", "fifo.sby", "prove", F, "assign do_push = push && !full;", "assign do_push = push;"),
  ("F2 FIFO read pointer skips", "fifo.sby", "prove", F, "if (do_pop)  rptr <= rptr + 1'b1;", "if (do_pop)  rptr <= rptr + 1'b1 + (level == 4'd5);"),
  ("F3 FIFO level wrong on push+pop", "fifo.sby", "prove", F, "if (do_push && !do_pop)      level <= level + 1'b1;", "if (do_push)      level <= level + 1'b1;"),
@@ -48,7 +52,8 @@ def run(i, m):
     p = os.path.join(d, "src", rtl); s = open(p, newline="").read().replace("\r\n", "\n")
     if old not in s: return name, task, "BADPATCH"
     open(p, "w", newline="").write(s.replace(old, new, 1))
-    r = subprocess.run(["sby", "-f", "-d", os.path.join(d, "w"), sby, task], cwd=os.path.join(d, "formal"),
+    r = subprocess.run(["sby", "-f", "-d", os.path.join(d, "w"), os.path.basename(sby), task],
+                       cwd=os.path.join(d, "formal", os.path.dirname(sby)),
                        capture_output=True, text=True)
     out = r.stdout
     if "DONE (FAIL" in out: res = "CAUGHT"

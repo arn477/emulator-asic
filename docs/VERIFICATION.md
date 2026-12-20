@@ -76,7 +76,8 @@ the statement "no human review is claimed" above and below is no longer true.
 | RTL against model | Random lockstep, `scripts/lockstep.py` | Whole-state comparison of 4 lanes every cycle |
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 40 planted RTL bugs, each must be detected (39 by the lockstep, one by the lane block tests) |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
-| The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
+| The proofs themselves | `formal/teeth.py` | 30 planted bugs, each must make its task fail |
+| Lane split is behaviour-preserving | Equivalence proof, `scripts/equiv.sh` (CI: `equiv`) | the pre-split `lane` (frozen) against `lane` + `lane_timer` + `lane_bitio` + `lane_alu`: all outputs equal for every input sequence, k-induction |
 | Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 101 cocotb tests against independent bus models, see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 35 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
@@ -125,7 +126,7 @@ RTL now blocks all three (`metronome_core.sv`), ISA.md states the rule (register
 ### 3. Mutation test of the lockstep check
 
 `scripts/mutate.py` copies `src/` for each mutant, applies one textual change, runs the lockstep check on it and requires a
-failure. There are 40 mutants, in `lane.sv` (timer, `pend`/`late`, TRACK, SYNC, autopull, NRZI, drop, stuffing, run
+failure. There are 40 mutants, in `lane.sv`, `lane_timer.sv`, `lane_bitio.sv` and `lane_alu.sv` (timer, `pend`/`late`, TRACK, SYNC, autopull, NRZI, drop, stuffing, run
 counter, CRC tap, differential pair, MSB nibble order, `DJNZ`, `CMPI`, `SHLB`, reserved ALU functions, `LD` offset, call
 link, event priority, `MTS CNT` against autopull, `DLY` when paused, `PUSH` and `icnt`), in `sync_fifo.sv` (accepts a push
 when full) and in `metronome_core.sv` (linked lane ignores full, linked data also in RX, event routed to the wrong lane,
@@ -195,10 +196,30 @@ events with `LATE` clear, an off-grid `@` setting `LATE`, two ticks available, t
 theirs. Without these, a proof could pass because its premises can never hold.
 
 **Teeth of the proofs.** `python formal/teeth.py` plants one bug at a time in a copy of the RTL (under `build/formal_teeth/`,
-never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` (same run)
-prints `TEETH: 27/27 mutants caught`.
+never in `src/`) and requires the named task to fail. The script contains 30 mutants (three of them plant a one-bit change in `lane_alu`, `lane_timer` and `lane_bitio` and require the
+equivalence proof of section 4.1 to fail). CI job `formal-teeth` (same run)
+prints `TEETH: 30/30 mutants caught`.
 
 **Findings.** `formal/README.md` records no RTL bug found by the proofs.
+
+#### 4.1 Equivalence of the lane split
+
+`lane.sv` was split into `lane`, `lane_timer`, `lane_bitio` and `lane_alu` without intending any change of behaviour. The proof
+that this holds is `scripts/equiv.sh` (CI job `equiv`): `formal/equiv/lane_ref.sv` is `lane.sv` of main `c0dba26` before the
+split, frozen, with the module renamed `lane_ref`; `formal/equiv/lane_equiv.sv` instantiates it and the current `lane` on the same
+free inputs (including `mem_rdata`, so every program) and asserts that all 15 outputs are equal in every cycle. The proof is a
+k-induction proof whose strengthening invariant is the register correspondence: each of the 41 state words of the reference equals
+the one that took it over (by name; the moved ones are `u_timer.*` and `u_bitio.*`). The invariant is inductive by itself, so base
+case from reset plus one induction step prove output equality for all time; the base case runs 12 cycles. Cycle 0 is a reset cycle,
+as in `formal/lane_props.sv`. Teeth: three mutants in `formal/teeth.py` plant a one-bit change in `lane_alu`, `lane_timer` and
+`lane_bitio`; the proof must fail with a counterexample from reset.
+An invariant-free attempt (`abc pdr`, 7 minutes, frame 7) did not converge, so the proof depends on the correspondence; it is
+checked, not assumed (it is itself asserted and proved inductive).
+
+This gate belongs to the refactor, not to the chip: after any intended RTL change `lane_ref.sv` no longer describes the lane. Once
+the split is merged, `formal/equiv/lane_ref.sv` and the `equiv` entry of `verify.yaml` are to be deleted; `lane_equiv.sv`,
+`equiv.sby` and `scripts/equiv.sh` remain as the template for the next behaviour-preserving refactor, which supplies its own
+frozen reference and its own correspondence list.
 
 ### 5. Protocol tests against independent device models
 
@@ -272,8 +293,8 @@ second driver.
 
 ### 7. Synthesis estimate
 
-`scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library) is recorded in `scripts/synth_baseline.json`: 287920 um2 of
-standard cells (SRAM macros not counted, 116740 um2 of it sequential, 19683 cells), ABC delay 7497.7 ps (ABC target 9000 ps;
+`scripts/synth.sh` (yosys, ABC, IHP SG13CMOS5L slow corner library) is recorded in `scripts/synth_baseline.json`: 286868 um2 of
+standard cells (SRAM macros not counted, 116740 um2 of it sequential, 19364 cells), ABC delay 7262.9 ps (ABC target 9000 ps;
 clock period in `src/config.json` is 16.6 ns). The CI job `synth_gate` fails if area, cell count, delay or the area of any module moves more than 0.5 %
 from that baseline, in either direction (synthesis is deterministic, so the baseline ratchets: an optimisation must refresh it). Pre-layout, no wire load, no SRAM timing: **this is not a timing result**; for post-layout timing see
 [DESIGN.md](DESIGN.md#8-implementation-numbers).
@@ -345,6 +366,7 @@ py scripts/lockstep.py --seeds 64 --cycles 8000
 py scripts/mutate.py
 bash scripts/formal.sh
 py formal/teeth.py
+bash scripts/equiv.sh
 py scripts/randinit.py --seeds 3
 bash scripts/structural_check.sh
 bash scripts/lint.sh

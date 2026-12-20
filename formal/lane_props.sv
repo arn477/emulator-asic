@@ -83,7 +83,7 @@ module lane_props (
     wire        go      = run && !dut.halted;
     wire        in_exec = go && (dut.state == 2'd2);
     wire        s_eff   = ir[11] && (op != 4'd4) && (op != 4'd15);
-    wire        sp_tick = go && (dut.period != 16'd0) && (dut.tcnt == 16'd0);
+    wire        sp_tick = go && (dut.period != 16'd0) && (dut.u_timer.tcnt == 16'd0);
     wire        tav     = sp_tick || dut.pend;
     wire        edge_i  = in[0] != dut.in0_q;
     wire [15:0] ra_s    = dut.r[ir[10:8]];            // data/destination register
@@ -130,7 +130,7 @@ module lane_props (
         endcase
     end
     // DLY (op 15)
-    wire [7:0] dly_start = dut.dact ? dut.dcnt : (ir[7:0] == 8'd0) ? 8'd1 : ir[7:0];
+    wire [7:0] dly_start = dut.u_timer.dact ? dut.u_timer.dcnt : (ir[7:0] == 8'd0) ? 8'd1 : ir[7:0];
     wire [7:0] dly_left  = dly_start - {7'd0, (!ir[8] || tav)};
     wire       issue_s   = in_exec && ((op == 4'd15) ? (dly_left == 8'd0)
                                                      : (!stall_s && (!s_eff || tav)));
@@ -181,25 +181,25 @@ module lane_props (
     // ==================================================================
 `ifdef T_TIMER
     logic [15:0] e_tcnt; logic [7:0] e_acc; logic e_late; logic [15:0] e_now; logic q_go2;
-    wire [8:0]  accs  = {1'b0, dut.acc} + {1'b0, dut.frac};
+    wire [8:0]  accs  = {1'b0, dut.u_timer.acc} + {1'b0, dut.frac};
     wire [15:0] half  = (dut.period >> 1 == 16'd0) ? 16'd1 : (dut.period >> 1);
     always @(posedge clk) begin
         q_go2 <= go;
         e_now <= dut.now + 16'd1;
         e_late <= (consume_s && dut.pend && !(issue_s && wto_s)) || (late && !late_clr);
-        e_tcnt <= dut.tcnt; e_acc <= dut.acc;
+        e_tcnt <= dut.u_timer.tcnt; e_acc <= dut.u_timer.acc;
         if (go) begin
             if (sync_s) begin e_tcnt <= ph_s - 16'd1; e_acc <= 8'd0; end
             else if (dut.mode[3] && edge_i && dut.period != 16'd0) begin
                 e_tcnt <= half - 16'd1; e_acc <= 8'd0;
             end else if (sp_tick) begin
                 e_tcnt <= dut.period - 16'd1 + {15'd0, accs[8]}; e_acc <= accs[7:0];
-            end else if (dut.period != 16'd0) e_tcnt <= dut.tcnt - 16'd1;
+            end else if (dut.period != 16'd0) e_tcnt <= dut.u_timer.tcnt - 16'd1;
         end
     end
     always @* if (chk) begin
-        assert (dut.tcnt == e_tcnt);
-        assert (dut.acc == e_acc);
+        assert (dut.u_timer.tcnt == e_tcnt);
+        assert (dut.u_timer.acc == e_acc);
         assert (late == e_late);
         assert (dut.now == (q_go2 ? e_now : dut.now));
     end
@@ -253,8 +253,8 @@ module lane_props (
             assert (dut.period != 16'd0);
             assert (dut.frac == 8'd0);
             assert (!dut.mode[3]);
-            assert (dut.acc == 8'd0);
-            assert ({16'd0, dut.tcnt} == tickt - since);
+            assert (dut.u_timer.acc == 8'd0);
+            assert ({16'd0, dut.u_timer.tcnt} == tickt - since);
             if (!bad) assert (dut.pend == owed);
         end
     end

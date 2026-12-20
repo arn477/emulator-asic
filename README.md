@@ -227,7 +227,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 
 | Path | Contents |
 |---|---|
-| `src/` | RTL: `isa.sv` (package), `lane.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
+| `src/` | RTL: `isa.sv` (package), `lane.sv` (decode, issue, sequencer, register file, flags, output slots) with its three parts `lane_timer.sv`, `lane_bitio.sv` and `lane_alu.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
 | `sw/metronome/` | Toolchain (the `metronome` Python package): `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `model.py` golden model, `isa.py` encodings, `regs.py` host register map, `gen_docs.py` (generates the tables in `docs/ISA.md`) |
 | `fw/` | Example firmware, one `.asm` file per lane program |
 | `docs/` | `ISA.md` (normative spec), `ASM.md`, `NEW_PROTOCOL.md` (how to add a protocol), `DESIGN.md`, `FLOORPLAN.md`, `info.md` (TT datasheet) |
@@ -287,7 +287,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   setup or hold below a floor, or LVS, power-grid or IR-drop (VPWR or VGND) failure, so tool drift cannot erase this unnoticed.
   The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
 - **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 56.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
-  (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
+  (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 286868 um2 of standard
   cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.
 - **No silicon and no real-device test.** All protocol tests run against Python models of the other end, written for
   this project. Passing them does not show interoperability with real devices.

@@ -25,10 +25,18 @@ to meet it.
 
 Four identical lanes plus shared plumbing (`src/metronome_core.sv`):
 
-- **Lane** (`src/lane.sv`, about 660 non-blank lines): a 16-bit CPU with 8 registers, a 9-bit program counter and a 512 x 16 memory shared
+- **Lane** (`src/lane.sv` and the three modules it instantiates, about 760 non-blank lines in four files): a 16-bit CPU with 8 registers, a 9-bit program counter and a 512 x 16 memory shared
   between program and data. Around the CPU: an 8-bit output shift register (`osr`) and input shift register (`isr`), a CRC
   unit with a 32-bit register and a programmable 32-bit reflected polynomial, a 3-bit run-length counter, a tick timer, a
   free-running cycle counter (`now`), and 5 output slots (D0..D3 and CK) each with a value and an output enable.
+  The lane is split into four modules, all with plain ports, which flatten to the same logic:
+
+  | Module | File | Contents |
+  |---|---|---|
+  | `lane` | `src/lane.sv` | decode, conditions, issue/stall, sequencer, register file and write-back, special-register read, flags and configuration, sticky flags, FIFO side, output slots |
+  | `lane_timer` | `src/lane_timer.sv` | tick down-counter with fraction accumulator, SYNC phase, `pend`, `now`, `period`/`frac`, and the `DLY` counter (`DLY.T` counts ticks, so it shares `tick_av`) |
+  | `lane_bitio` | `src/lane_bitio.sv` | OSR/ISR shifters with `ocnt`/`icnt`/`otag`, CRC, run length, `last_bit`, NRZI level; one `always_ff` whose assignment order is the priority between overlapping instructions |
+  | `lane_alu` | `src/lane_alu.sv` | combinational ALU; one adder shared by ADD/SUB/CMP, DJNZ, ADDI and CMPI through the operand mux |
 - **Memory** (`src/lane_mem.sv`): two IHP 256 x 16 SRAM macros per lane, eight in total. Read data is valid one cycle after
   the address.
 - **FIFOs** (`src/sync_fifo.sv`): per lane a TX FIFO (host or another lane to this lane) and an RX FIFO (this lane to the host),
@@ -74,7 +82,7 @@ other instructions between it and the previous anchor (a `sync`, or another `@`)
 for `DLY`. Negative slack is an error. This works only because instruction time is predictable, which is the reason for
 the next rule.
 
-**Every instruction takes one cycle.** `lane.sv` executes from the memory output directly. In the cycle an instruction
+**Every instruction takes one cycle.** `lane.sv` (with its submodules) executes from the memory output directly. In the cycle an instruction
 issues, the address of the next instruction (`pc + 1` or the branch target) is already presented to the memory, so the
 next word is available in the following cycle. A taken branch therefore costs nothing. The exceptions are the ones in
 [ISA.md](ISA.md) section 1: `LD`/`ST` use the memory port for their data access and take a second cycle (`MEM2`), `DLY` waits by
@@ -153,9 +161,11 @@ All state a host needs is behind an 8-bit register map (ISA.md section 7). The d
 **Pre-layout synthesis** (`scripts/synth.sh`: yosys + ABC on the IHP SG13CMOS5L library; recorded in
 `scripts/synth_baseline.json`, guarded by the CI job `synth_gate`):
 
-- Slow corner (1.08 V, 125 C), ABC target 9000 ps: ABC reports a logic delay of 7497.7 ps. No wire load, no SRAM timing: not an
+- Slow corner (1.08 V, 125 C), ABC target 9000 ps: ABC reports a logic delay of 7262.9 ps. No wire load, no SRAM timing: not an
   STA result.
-- Standard-cell area 287920 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19683 cells.
+- Standard-cell area 286868 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19364 cells. (Splitting
+  `lane.sv` into four modules left the flip-flops and the word-level netlist unchanged; ABC mapped the flattened result 0.4 % smaller
+  in area, 1.6 % in cells and 3.1 % in delay than before: 287920 um2, 19683 cells, 7497.7 ps.)
 
 **Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50638079578 of PR #17 (`pd-review-fixes`); its `GDS_logs` artifact
 holds `runs/wokwi/final/metrics.json`). Jobs `gds`, `precheck` (full KLayout DRC), `gl_test` and `pd_gate` pass.

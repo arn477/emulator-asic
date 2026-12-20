@@ -1,13 +1,16 @@
 {
-  "area_um2": 287920.0,
-  "cells": 19683,
+  "area_um2": 286867.8,
+  "cells": 19364,
   "corner": "slow_1p08V_125C",
-  "delay_ps": 7497.7,
+  "delay_ps": 7262.9,
   "modules_um2": {
     "host_spi": 2841.3,
-    "lane": 46279.4,
+    "lane": 25839.0,
+    "lane_alu": 3246.9,
+    "lane_bitio": 8226.0,
     "lane_mem": 391.9,
-    "metronome_core": 39632.1,
+    "lane_timer": 9708.5,
+    "metronome_core": 39662.5,
     "sync_fifo": 6860.2,
     "tt_um_metronome": 103.4
   },
