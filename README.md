@@ -235,7 +235,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `scripts/harden_local.sh`, `scripts/pdn_check.tcl` | Local hardening with LibreLane in Docker: `pdn` (power-grid check in minutes), `place`, `full`, `resume` (see `docs/FLOORPLAN.md`) |
 | `scripts/synth.sh`, `scripts/abc.constr` | Synthesis estimate on the IHP cells (area, pre-layout delay) |
 | `scripts/filelist.py` | Prints the RTL file list from `info.yaml`; `--check` validates the subsets used elsewhere |
-| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado) |
+| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado); `scripts/fpga_synth.py` checks it with Yosys in CI (resources, block RAM, XDC pins) |
 
 **Environment and CI**
 
@@ -244,7 +244,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
 | `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus, cocotb, IHP cell views) |
 | `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
-| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`, `fpga`) and ours: `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
+| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 Yosys synthesis check and self-test simulation), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
 
 ## Limits
 

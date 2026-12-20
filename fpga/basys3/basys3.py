@@ -249,12 +249,20 @@ def test_spi(b):
         b.route_in(0, "uio3")
         b.route_in(1, "uio2", "uio0", "uio1")
         mosi, miso = rnd(1, 6), rnd(2, 6)
-        b.send(1, miso)
+        # Lane to lane, the controller gives CS_n only 5 cycles before it samples MISO for the first time, and the
+        # target needs longer than that to put bit 7 of its first reply byte on MISO (a real master gives it a CS_n
+        # setup time; test/test_spi.py uses 200 ns). Until then MISO idles high, so a leading 0xFF/0x00 byte pair is
+        # exchanged first: the target's 0xFF is read correctly whatever the race, and the data starts at byte 1.
+        b.send(1, b"\xFF" + miso)
         b.run(1)
         b.run(0)
-        b.send(0, mosi, tag_last=True)
-        check(b.recv(0, 6), miso, f"SPI controller data at {hz} Hz")
-        check(b.recv(1, 6), mosi, f"SPI target data at {hz} Hz")
+        b.send(0, b"\x00" + mosi, tag_last=True)
+        got = b.recv(0, 7)
+        check(got[:1], b"\xFF", f"SPI controller lead-in byte at {hz} Hz")
+        check(got[1:], miso, f"SPI controller data at {hz} Hz")
+        got = b.recv(1, 7)
+        check(got[:1], b"\x00", f"SPI target lead-in byte at {hz} Hz")
+        check(got[1:], mosi, f"SPI target data at {hz} Hz")
 
 
 def i2c(b, *steps):
