@@ -41,9 +41,9 @@ the statement "no human review is claimed" above and below is no longer true.
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 39 planted RTL bugs, each must be detected |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 78 cocotb tests against independent bus models, see the table in section 5 |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 79 cocotb tests against independent bus models, see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 31 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
-| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 109 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
+| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 110 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
 | Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from `scripts/noreset_allowlist.txt` |
 | Lint, coverage | `scripts/lint.sh`, `scripts/coverage.py` (CI: `lint`, `coverage`) | Verilator lint with commented waivers; coverage numbers in [COVERAGE.md](COVERAGE.md) |
 | Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | 6 tests on the synthesized netlist |
@@ -175,7 +175,7 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 |---|---|---|---|
 | `test_host.py` | 10: ID and version, register read/write, memory, restart rule, auto-increment, FIFOs and overflow, lane reset, IRQ pin, output routing, input routing | none | none (host port) |
 | `test_uart.py` | 10: TX at 9600, 115200, 1M and 3M and a fast case; RX at 9600, 115200, with +-2 % clock error and 400 ns jitter, with 1M/3M and TRACK; framing errors; auto-baud | `uart_tx`, `uart_rx`, `uart_autobaud` | `models/uart.py` |
-| `test_spi.py` | 5: controller modes and rates, flash JEDEC read, quad read, target | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
+| `test_spi.py` | 6: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
 | `test_i2c.py` | 9: controller, target, and both together, each at 100 kHz, 400 kHz and 1 MHz | `i2c_ctrl`, `i2c_target` | `models/i2c.py` |
 | `test_usb.py` | 10: enumeration, STALL and recovery, address and toggles, bad packets, bus reset, interrupt reports, stuffing, clock tolerance, jitter margin | `usb_ls_device` | `models/usb_ls.py` (USB host) |
 | `test_ethernet.py` | 10: TX frames, back to back, overflow and recovery, link pulses, RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
@@ -187,7 +187,7 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 (Counts are of `def test_*` functions in the files; they add up to the 78 that CI reports.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `78 tests, 0 failed`.
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `79 tests, 0 failed`.
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -247,7 +247,7 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 ```
 . scripts/env.sh
 (cd sw && python3 -m unittest discover -s tests)   # 155 tests
-py test/run.py                                     # 78 protocol tests
+py test/run.py                                     # 79 protocol tests
 py test/run.py --blocks                            # 31 lane block tests
 py scripts/lockstep.py --seeds 64 --cycles 8000
 py scripts/mutate.py

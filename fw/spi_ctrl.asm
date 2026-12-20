@@ -9,6 +9,11 @@
 ;           The half period must be at least 2 cycles for the code; MISO is sampled 2 cycles before the edge reaches
 ;           the pad, so against a slave that changes MISO at the SCK edge the fastest that works is a half period of
 ;           4 cycles (7.5 MHz, proven in all modes; 10 MHz fails in mode 0).
+;           CS_SETUP cycles from CS_n low to the start of the tick grid of the first byte of a frame (default 12 = 200 ns
+;                  at 60 MHz, 0..255). MISO is sampled 3 cycles after the grid starts, so a slave sees CS_n 12 + 3 cycles
+;                  (250 ns) before its first sample. spi_target.asm needs 10 (see its header), which is why lane to lane
+;                  (basys3 self-test) fails with 5 cycles: it read the idle level (1) instead of bit 7. Most SPI devices
+;                  need tCSS of 5 to 100 ns, so 200 ns is safe; a longer CS_SETUP only delays the frame start.
 ; FIFO    : TX FIFO (host -> lane): bytes to send; tag = last byte of the frame (CS_n goes high after it).
 ;           RX FIFO (lane -> host): one byte per TX byte, tag copied from the TX byte, so the last byte of a
 ;           frame comes back with tag 1.
@@ -20,6 +25,7 @@
 .equ MODE   0
 .equ SCK_HZ 1000000
 .equ CLK    60000000
+.equ CS_SETUP 12
 .equ CPOL   (MODE >> 1)
 .equ CPHA   (MODE & 1)
 .equ HQ     ((CLK * 256 + SCK_HZ) / (2 * SCK_HZ))     ; half period in 1/256 cycle
@@ -38,6 +44,7 @@
 
 idle:   pull                        ; first byte of a frame (stalls until the host sends it)
         setp d1=0                   ; CS_n low
+        dly  CS_SETUP
 byte:   sync 5                      ; start a tick grid; 5 cycles of CS / MOSI setup before the first edge
         jmp  (PRE0 + CPHA * (LB - PRE0))
 PRE0:   out  d0                     ; CPHA=0 only: bit 7 on MOSI before the first edge

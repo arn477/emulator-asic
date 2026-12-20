@@ -171,8 +171,8 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | UART TX | `uart_tx.asm` | 1 | 18 | `test_uart.py` | 9600 baud to 15 Mbaud |
 | UART RX (with optional TRACK) | `uart_rx.asm` | 1 | 20 | `test_uart.py` | 9600 baud to 6 Mbaud (7.5 with TRACK); ±2 % clock error at 115200 to 3M |
 | UART RX with auto-baud | `uart_autobaud.asm` | 1 | 48 | `test_uart.py` | measures the rate from a leading 0x55 |
-| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 26 | `test_spi.py` | up to 7.5 MHz SCK in all modes |
-| SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz (6 MHz fails) |
+| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 27 | `test_spi.py` | up to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
+| SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz (6 MHz fails); needs CS_n 10 cycles before the first sample. Controller lane to target lane: 2.5 MHz tested, 5 MHz fails (the two lanes' delays add) |
 | QSPI flash read (0x6B) | `qspi_read.asm` | 1 | 50 | `test_spi.py` | up to 15 MHz SCK |
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
 | I2C target (24C02-like) | `i2c_target.asm` | 1 | 94 | `test_i2c.py` | 100 kHz, 400 kHz, 1 MHz |
@@ -186,8 +186,9 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
 | CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header) |
 
-All 78 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-68 protocol tests. `can.asm` reports 5 "unanchored" timing notes; nothing reports a violation.
+All 79 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
+69 protocol tests. `can.asm` gives 6 timing-checker warnings (5 "unanchored" `@` instructions and 1 path with an unanchored
+loop), so its timing is not statically proven; nothing reports a violation.
 
 Two demos use lanes together (`test_bridge.py`):
 
@@ -235,7 +236,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `scripts/harden_local.sh`, `scripts/pdn_check.tcl` | Local hardening with LibreLane in Docker: `pdn` (power-grid check in minutes), `place`, `full`, `resume` (see `docs/FLOORPLAN.md`) |
 | `scripts/synth.sh`, `scripts/abc.constr` | Synthesis estimate on the IHP cells (area, pre-layout delay) |
 | `scripts/filelist.py` | Prints the RTL file list from `info.yaml`; `--check` validates the subsets used elsewhere |
-| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado) |
+| `fpga/basys3/` | FPGA prototype on a Basys3 board (Vivado); `scripts/fpga_synth.py` checks it with Yosys in CI (resources, block RAM, XDC pins) |
 
 **Environment and CI**
 
@@ -244,7 +245,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
 | `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus, cocotb, IHP cell views) |
 | `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
-| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`, `fpga`) and ours: `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
+| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 Yosys synthesis check and self-test simulation), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
 
 ## Limits
 
