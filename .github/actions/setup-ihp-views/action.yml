@@ -1,5 +1,9 @@
 name: setup-ihp-views
 description: Fetch the IHP SG13CMOS5L standard-cell views (liberty + Verilog) at IHP_PDK_REF from .devcontainer/versions.env and link them into tools/ihp. Needs the repo checked out.
+inputs:
+  sram:
+    description: Also fetch the SRAM macro views (gds, lef) at IHP_PDK_REF and link them into /tmp/sram (used by scripts/check_lef_trim.py).
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -11,9 +15,17 @@ runs:
         cd /tmp/pdk
         git sparse-checkout init --cone
         git sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
+        if [ "${{ inputs.sram }}" = true ]; then git sparse-checkout add ihp-sg13g2/libs.ref/sg13g2_sram; fi
         git checkout "$IHP_PDK_REF"
         cd "$GITHUB_WORKSPACE"
         lib=/tmp/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
         mkdir -p tools/ihp
         for f in "$lib"/lib/*.lib "$lib"/verilog/*.v; do ln -sf "$f" tools/ihp/; done
+        if [ "${{ inputs.sram }}" = true ]; then
+          # ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram is a symlink to the sg13g2 views
+          test "$(git -C /tmp/pdk cat-file -p "$IHP_PDK_REF:ihp-sg13cmos5l/libs.ref/sg13cmos5l_sram")" = ../../ihp-sg13g2/libs.ref/sg13g2_sram
+          mkdir -p /tmp/sram
+          ln -sfn /tmp/pdk/ihp-sg13g2/libs.ref/sg13g2_sram/gds /tmp/sram/gds
+          ln -sfn /tmp/pdk/ihp-sg13g2/libs.ref/sg13g2_sram/lef /tmp/sram/lef
+        fi
         ls tools/ihp

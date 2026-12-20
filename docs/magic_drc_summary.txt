@@ -1,0 +1,21 @@
+# Magic DRC of the signoff layout (RUN_MAGIC_DRC=1 run of the first configuration; macro placement is fixed and identical in every run).
+# Produced by: python3 -I scripts/magic_drc_summary.py <runs/.../66-magic-drc/reports/drc.magic.rpt> <final def> <trimmed macro lef>
+macro instances of RM_IHPSG13_1P_256x16_c2_bm_bist: 8
+  u_core.u_mem0.bank0: (3.360, 3.780) - (240.160, 122.560) um
+  u_core.u_mem0.bank1: (273.120, 3.780) - (509.920, 122.560) um
+  u_core.u_mem1.bank0: (542.880, 3.780) - (779.680, 122.560) um
+  u_core.u_mem1.bank1: (812.640, 3.780) - (1049.440, 122.560) um
+  u_core.u_mem2.bank0: (1082.400, 3.780) - (1319.200, 122.560) um
+  u_core.u_mem2.bank1: (1352.160, 3.780) - (1588.960, 122.560) um
+  u_core.u_mem3.bank0: (1082.400, 585.900) - (1319.200, 704.680) um
+  u_core.u_mem3.bank1: (1352.160, 585.900) - (1588.960, 704.680) um
+rule                                                                                         errors  inside macros
+Can't overlap those layers                                                                   130870         130870
+Metal2 minimum area < 5760 (M2.d)                                                            122880         122880
+This layer can't abut or partially overlap between subcells                                    2944           2944
+Extension of tie diffusion beyond tie contact < 6.0um (LU.d, LU.d1)                            2640           2640
+N-Diffusion spacing to N-well in SRAM < 54 (NW.d exception)                                     922            922
+N-diffusion overlap of contact in SRAM < 4 (Cnt.c SRAM exception)                               201            201
+N-diffusion overlap of N-diffusion contact < 14 (Cnt.c)                                          96             96
+total                                                                                        260553         260553
+errors not completely inside a macro footprint: 0

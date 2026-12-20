@@ -1,0 +1,57 @@
+# Light physical-design guards: trim_sram_lef.py (the SRAM LEF obstruction area it removes must contain no real metal in the
+# macro's GDS, scripts/check_lef_trim.py; sparse checkout of the SRAM views only) and the self-test of the metrics gate.
+name: lef_trim_guard
+on:
+  push:
+    paths:
+      - 'trim_sram_lef.py'
+      - 'librelane_plugin_sram_pdn.py'
+      - 'scripts/check_lef_trim.py'
+      - 'scripts/check_pd_metrics.py'
+      - 'scripts/pdn_grid_status.py'
+      - 'scripts/pdn_final_check.tcl'
+      - 'scripts/magic_drc_summary.py'
+      - 'scripts/fit_layer_rc.py'
+      - 'src/config.json'
+      - '.github/actions/setup-ihp-views/action.yml'
+      - '.devcontainer/versions.env'
+      - '.github/workflows/lef_trim_guard.yaml'
+  pull_request:
+    paths:
+      - 'trim_sram_lef.py'
+      - 'librelane_plugin_sram_pdn.py'
+      - 'scripts/check_lef_trim.py'
+      - 'scripts/check_pd_metrics.py'
+      - 'scripts/pdn_grid_status.py'
+      - 'scripts/pdn_final_check.tcl'
+      - 'scripts/magic_drc_summary.py'
+      - 'scripts/fit_layer_rc.py'
+      - 'src/config.json'
+      - '.github/actions/setup-ihp-views/action.yml'
+      - '.devcontainer/versions.env'
+      - '.github/workflows/lef_trim_guard.yaml'
+  workflow_dispatch:
+jobs:
+  lef_trim_guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
+      - name: The metrics gate itself (scripts/check_pd_metrics.py) catches what it should
+        run: python3 scripts/check_pd_metrics.py --selftest
+      - name: A power-grid check that did not run or did not complete counts as a violation (scripts/pdn_grid_status.py)
+        run: python3 scripts/pdn_grid_status.py --selftest
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # IHP_PDK_REF is the commit the signed-off gds run used (the gds job checks tt_submission/pdk.json against it), and
+      # the one the dev container uses, so there is a single PDK pin for the macro.
+      - name: SRAM views of the signed-off PDK
+        uses: ./.github/actions/setup-ihp-views
+        with:
+          sram: 'true'
+      - name: Removed OBS area has no real Metal4, Via3, Via4 or Metal5
+        run: |
+          python -m pip install --quiet klayout
+          python scripts/check_lef_trim.py /tmp/sram

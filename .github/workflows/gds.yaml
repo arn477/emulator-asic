@@ -7,6 +7,10 @@ on:
       - 'src/**'
       - 'info.yaml'
       - '*.py'              # root-level LibreLane plugin (librelane_plugin_sram_pdn.py, odb_stripes.py)
+      - 'scripts/pdn_final_check.tcl'
+      - 'scripts/check_pd_metrics.py'
+      - 'scripts/pdn_grid_status.py'
+      - 'scripts/repair_design_post_antenna.tcl'
       - 'test/Makefile'
       # The gate-level test list and its support code, but not test_*.py: a ~45 min hardening run per test edit costs too much.
       - 'test/gl_tests.txt'
@@ -61,6 +65,20 @@ jobs:
         uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
         with:
           tools-ref: ${{ env.TT_TOOLS_REF }}
+
+  pd_gate:
+    # Fails on what LibreLane's own checkers let through (max slew / cap / fanout, setup and hold in every corner,
+    # slack floors, IR drop): scripts/check_pd_metrics.py on the run's metrics.json.
+    needs: gds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: GDS_logs
+          path: gds_logs
+      - name: Physical-design metrics gate
+        run: python3 scripts/check_pd_metrics.py gds_logs/runs/wokwi/final/metrics.json --summary
 
   gl_test:
     needs: gds

@@ -3,8 +3,7 @@
 This document says what was checked, how, and what was not. Every number below comes from a file in this repository or
 from a CI run, and is paired with the command or CI job that reproduces it. Unless stated otherwise the CI figures are
 from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synth_gate` on commit `e64efc1` of `main`
-(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50556848746 (the head
-of PR #7, which has the same `src/config.json` as `main`).
+(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50638079578 (PR #17).
 
 ## How AI tools were used
 
@@ -314,7 +313,7 @@ These checks still share the stimulus with the tests and do not replace a test a
   cross-checked with a second tool, and the protocol tests were not simulated with back-annotated delays.
 - **Closure at 60 MHz depends on flow settings** (resizer slack margins, post-global-route repair, timing-driven placement,
   all in `src/config.json`), as explained in [DESIGN.md](DESIGN.md#8-implementation-numbers). Hold slack in the fast corner
-  is only +0.10 ns.
+  is only +0.13 ns.
 - **Core wiring is not formal.** `metronome_core.sv` (links, event routing, crossbar, host register file, `ovf` flags,
   IRQ) is covered by the lockstep check (links, events, lane state), by `test_host.py`, and by the protocol tests, but
   by no proof.

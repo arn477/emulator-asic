@@ -157,31 +157,105 @@ All state a host needs is behind an 8-bit register map (ISA.md section 7). The d
   STA result.
 - Standard-cell area 287920 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19683 cells.
 
-**Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50556848746; its `GDS_logs` artifact holds
-`runs/wokwi/final/metrics.json`). The `src/config.json` of that run is the one on `main`. Jobs `gds`, `precheck` (full DRC)
-and `gl_test` pass. Antenna violations 0, route DRC errors 0, `design__violations` 0 in the metrics.
+**Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50638079578 of PR #17 (`pd-review-fixes`); its `GDS_logs` artifact
+holds `runs/wokwi/final/metrics.json`). Jobs `gds`, `precheck` (full KLayout DRC), `gl_test` and `pd_gate` pass.
+Worst-case figures per corner, with the figures of the previous signoff run (50563759669 on `main`) beside them:
 
 | | Slow (1.08 V, 125 C) | Typical (1.20 V, 25 C) | Fast (1.32 V, -40 C) |
 |---|---|---|---|
-| Worst setup slack at 16.6 ns | +1.896 ns | +7.475 ns | +10.729 ns |
-| Worst hold slack | +0.605 ns | +0.286 ns | +0.100 ns |
+| Worst setup slack at 16.6 ns | +2.449 ns (was +1.896) | +7.797 ns (was +7.475) | +10.814 ns (was +10.729) |
+| Worst hold slack | +0.723 ns (was +0.605) | +0.341 ns (was +0.286) | +0.129 ns (was +0.100) |
+| Max-slew violations | 0 (was 231) | 0 (was 82) | 0 (was 36) |
+| Max-cap violations | 0 (was 12) | 0 (was 13) | 0 (was 17) |
+| Max-fanout violations (limit 8) | 0 (was 21) | 0 (was 21) | 0 (was 21) |
 
-- Die 1724.16 x 710.64 um = 1.225 mm2 (core 1.208 mm2), utilisation 51.3 % (fill not counted). The 8 SRAM macros are
-  225017 um2 (0.225 mm2, 18 % of the die). Instance area including fill is 1162150 um2 and fill is 542344 um2, so the placed
-  cells without fill are 619806 um2, of which 394789 um2 are standard cells (clock buffers, timing-repair buffers and
-  antenna cells included). Those two derived figures are computed here from the metrics; the flow does not report them.
-  Sequential cells: 2383 (116740 um2). Timing-repair buffers: 5152 (62620 um2).
-- Total power in the metrics: 14.2 mW (`power__total`); the flow's activity assumptions are its defaults, so treat it as
+| Other checks | Result |
+|---|---|
+| Power-grid connectivity (PSM, after `ExtendPowerStripes`) | 0 violations on VPWR and VGND. The 12430 that `design__power_grid_violation__count` showed before come from checking before the SRAM stripes exist ([FLOORPLAN.md](FLOORPLAN.md#power-grid-checks)) |
+| IR drop, typical corner, 14.3 mW | **A bound, not a measurement:** the tile DEF has no power-pin geometry, so where the shuttle's top level feeds the stripes is unknown ([FLOORPLAN.md](FLOORPLAN.md#power-grid-checks)). With an ideal source at **one end** of every full-height Metal4 stripe (the gated, pessimistic set; 74 VPWR and 73 VGND stripes): VPWR worst 2.79 mV (0.23 % of 1.2 V), average 1.72 mV; VGND worst 2.80 mV (0.23 %), average 1.76 mV. With sources at **both ends** (the best case this grid can show, which is not conservative): VPWR 0.72 mV, VGND 0.80 mV. Before: 0.01 % with no source locations and a 0 V "supply" on VGND, which meant nothing |
+| LVS | clean (0 device, net, pin or property differences) |
+| Magic illegal overlaps | 0 (the check is on again) |
+| Route DRC errors, antenna violations | 0, 0 |
+| DRC | `precheck` runs the full KLayout deck on the whole chip and passes. Magic DRC stays off: on a local run of the first configuration it reported 260553 errors, every one inside an SRAM macro footprint, from the PDK's macro GDS read through Magic's rules. `scripts/magic_drc_summary.py` computes the per-rule counts and the containment from the Magic report, the final DEF and the macro LEF; its output is committed as [magic_drc_summary.txt](magic_drc_summary.txt) (the Magic report itself, 10 MB, is not; the macro placement is fixed, so it is the same for every run). The precheck's own report for run 50638079578 (`precheck_reports/results.md` in the run's artifacts) has no Magic DRC row and a passing "KLayout SG13CMOS5L DRC" row, run on the submitted GDS, which is the merged chip layout with the macros (in `TinyTapeout/tt-support-tools`, `precheck/precheck.py` selects the Magic DRC check for sky130A only; the action is pinned by branch `ttihp27a` of tt-gds-action, tt-support-tools itself has no such ref, so read that file at the revision the action installs, not at `main`) |
+
+- **Max fanout and antenna diodes.** An earlier version of this fix left one fanout violation per corner (`place4062`, 9 loads
+  against the limit of 8), explained at the time as a resizer/STA counting difference. That was wrong. The net has 8 real logic
+  loads plus `ANTENNA_90`, an `sg13cmos5l_antennanp` diode; STA counts the diode's pin as a load, and `repair_design`
+  does not split a net that has 8 logic loads. Antenna diodes enter in two places: `RepairAntennas` (79 diodes, named from
+  `ANTENNA_0` up) and the detailed router's own antenna repair, which adds more while routing (`GRT-0015`: 49, 2 and 1 diodes in its
+  three iterations; `ANTENNA_90` is one of them). Jumpers only (`GRT_ANTENNA_REPAIR_JUMPER_ONLY` and `DRT_ANTENNA_REPAIR_JUMPER_ONLY`)
+  leaves 40 antenna net violations after detailed routing (measured locally), so the diodes stay. The fix is the repair,
+  not the limit: `Project.RepairDesignPostAntenna` is `RepairDesignPostGRT` after the antenna repair and the post-route timing
+  repair, repairing to `MAX_FANOUT_CONSTRAINT` less `ANTENNA_DIODE_FANOUT_RESERVE` (8 less 1), while the SDC, STA and the CI gate
+  keep 8. The cost is buffers on the nets that have exactly 8 loads (about 1440 of them, 10900 um2, and about 1 ns of slow-corner
+  setup slack). `scripts/check_pd_metrics.py` allows no fanout violation (`FANOUT_MAX_NETS = 0`).
+- **A targeted variant was tried and rejected.** Buffering only the nets that carry a diode would avoid the cost above. OpenROAD
+  here has `insert_buffer -load_pins`, but not a per-net fanout limit (`set_max_fanout` takes ports or the design only: pins,
+  instances and nets are refused, STA-0100), and the targeted fix is empty in practice: a script that, after `repair_design`, buffers every
+  net with a diode and more than 8 loads in total found no net (0 nets, on the same state in which the first signoff run had
+  `place4062`), because the violating diodes do not exist yet at that point. The router adds them (see above), after every repair
+  step, on nets that cannot be known before routing. Only a margin on the logic loads, which is what the reserve is, covers them; the
+  alternative is to repair after detailed routing and route again.
+- **Ordering risk.** The reserve buffers are placed before detailed routing, and the detailed router (and, before it, `RepairAntennas`) may
+  add diodes and wire afterwards. Nothing re-repairs after that. The guards are the checks on the final layout, all gated by `pd_gate`:
+  the post-route STA fanout, slew and cap counts per corner, `antenna__violating__nets`, `antenna__violating__pins` and
+  `route__antenna_violation__count` (all 0), and the setup and hold floors.
+- Die 1724.16 x 710.64 um = 1.225 mm2 (core 1.208 mm2), utilisation 56.3 % (fill not counted). The 8 SRAM macros are
+  225017 um2 (0.225 mm2, 18 % of the die). Standard cells without fill are 455498 um2 (clock buffers, timing-repair buffers
+  and antenna cells included), sequential cells 2383 (116740 um2). Timing-repair buffers: 9658 (122537 um2), up from 5152
+  (62620 um2): that is the cost of repairing slew and capacitance on long nets (see below).
+- Total power in the metrics: 14.3 mW (`power__total`); the flow's activity assumptions are its defaults, so treat it as
   indicative only.
 
+**Why the slew and capacitance violations were there, and what fixed them.** `design__violations` was 0 on the first signoff
+run, but the flow's checks for max slew and max cap look at no corner by default (they only warn), and the final STA listed
+231 slow-corner slew violations. The worst were on SRAM inputs (`A_DIN`, `A_ADDR`, `A_REN`: 1.64 ns against a 0.595 ns
+limit), each net a minimum-size gate (`a21oi_1`) driving two macros 270 um apart. The cause is the resizer's wire model, not
+the placement or the RTL. The PDK gives LibreLane no `LAYERS_RC`, so the resizer's per-layer tables (`DumpRCValues`, "Rt. Layer RC
+Values" and "Via R Values") were all zero: for `repair_design`'s buffering decisions wires and vias had no resistance at all
+(its own debug output: `wire_res=0`). The tech LEF does carry values, which the parasitics estimate uses (0.39 ohm/um and
+0.097 fF/um on average), but its capacitance is about 40 % below the extracted one (0.16 fF/um on average, fit below). With
+no resistance and that much too little capacitance, `repair_design` computed a load slew of 0.03 ns for a net that STA
+put at 0.8 ns, and inserted nothing. The same blindness is the likely reason placement and global-route timing were about 3 ns
+optimistic against the final extraction (the closure paragraph below). The fix is in `src/config.json` only:
+
+- `LAYERS_RC` and `VIAS_R`. Capacitance: Metal2 / 3 / 4 = 0.153 / 0.177 / 0.120 fF/um, a least-squares fit of the extracted SPEF
+  (OpenRCX) of the first signoff run against the routed length per layer, 11617 nets, r2 0.985; reproduce with
+  `scripts/fit_layer_rc.py` (`openroad -python ... lengths <odb> <csv>`, then `python3 ... fit <spef> <csv>`; the fit also gives
+  0.092 fF per via). Resistance: the LEF's own `RPERSQ` / width, which the fit confirms (0.515 ohm/um on Metal2-4, r2 1.000; Metal1
+  0.135 / 0.16 = 0.844 ohm/um); vias: the LEF's cut resistances (20 ohm; the fit gives 20.0 ohm per via). Metal1 is not fitted:
+  signals are routed on Metal2-4 only (`RT_MIN_LAYER` Metal2, the fit sees 0 um of Metal1), so there is no Metal1 wire to
+  fit; its capacitance entry is set equal to Metal2's and no routed wire uses it. The tables apply to all three corners, as the
+  flow's RCX does.
+- Repair margins: slew and cap repaired to 40 % of the limit after placement (`DESIGN_REPAIR_MAX_SLEW_PCT`/`CAP_PCT` 60)
+  and to 30 % after global routing (`GRT_DESIGN_REPAIR_*` 70, `RUN_POST_GRT_DESIGN_REPAIR` on). The margin covers the slow
+  corner (the resizer works on the placement/GRT parasitics) and the gap to the final extraction.
+- A second design repair, `Project.RepairDesignPostAntenna`, after `ResizerTimingPostGRT` (`meta.substituting_steps`): the timing
+  repair's buffering and buffer removal had left a few nets over the limits that the first repair had already fixed, and it
+  is the pass that reserves a load for antenna diodes.
+- `MAX_FANOUT_CONSTRAINT` 8, the library's limit (the PDK sets 10), and the antenna-diode reserve described above.
+- `MAX_SLEW_VIOLATION_CORNERS` and `MAX_CAP_VIOLATION_CORNERS` set to every corner (the flow's default is none, so its
+  `Checker.MaxSlewViolations` / `MaxCapViolations` only counted nothing), and `SETUP_VIOLATION_CORNERS` set to every corner
+  explicitly (the PDK's default is already all), so the flow's own checkers fail on a violation in any corner.
+- The CI job `pd_gate` (`scripts/check_pd_metrics.py` on `metrics.json`, self-tested by `lef_trim_guard`) fails on any max-slew
+  or max-cap or max-fanout violation, on setup or hold violations, on slack below floors (setup
+  +0.5 ns, hold +0.05 ns in every corner; the run has +2.4 and +0.13 at its tightest), on power-grid, route DRC,
+  antenna, LVS and overlap errors, and on IR drop above 5 % of the supply the IR report used, on VPWR and on VGND, using the
+  pessimistic source set. A missing metric fails the gate. Its `--selftest` (in `lef_trim_guard`) shows that each class of failure is caught.
+
+Hold margins were raised from 0.10 / 0.05 to 0.20 / 0.15 ns (`PL_` / `GRT_RESIZER_HOLD_SLACK_MARGIN`). The final fast-corner
+hold slack is +0.14 ns, not the margin: the resizer repairs against its estimate, and the extraction takes some of it back.
+
+**IR drop sources.** `OpenROAD.IRDropReport` is replaced by `Project.IRDropReport` (same analysis, but it records VPWR and VGND; the stock step keeps only the first net) on the pessimistic source files `src/vsrc_VPWR.loc` / `src/vsrc_VGND.loc`, followed by `Project.IRDropReportBestCase` on `src/vsrc_bestcase_*.loc`. A grid fed at both ends of every stripe is the best case the geometry allows, so it is reported but not gated; feeding each stripe at one end (the bottom, which is the worse of the two ends here: top-only gave 2.05 / 2.09 mV) is the pessimistic bound that is gated. The real tile is fed through the shuttle's top-level grid, which this repository does not have, so neither number is a measurement. `scripts/gen_vsrc.tcl` regenerates all four files from an ODB; the supply in them (1.2 V) is the typical-corner supply, and the gate takes the supply for the percentage from the IR report (`ir__supply__net:VPWR`).
+
 **How timing was closed.** The worst setup paths run from the SRAM `A_DOUT` through decode and issue to the SRAM `A_ADDR`; the
-SRAM clock-to-output delay alone is 5.3 ns in the slow corner. Placement and global-route parasitics were about 3 ns more
-optimistic than the final extraction, so the resizer saw no setup violation, and hold repair then added delay to the same
-paths (PR #7 gives the numbers: -2.55 ns slack after routing with the default settings). The fix, in `src/config.json` only
-and with no RTL change, is `PL_RESIZER_SETUP_SLACK_MARGIN` and `GRT_RESIZER_SETUP_SLACK_MARGIN` of 4.0, `RUN_POST_GRT_RESIZER_TIMING`
-and `PL_TIMING_DRIVEN` on. The `gds` job takes longer for it (about 48 minutes against 37 in PR #7's measurement). The
-closure margin is the tool's own estimate with those margins; a design change that lengthens the SRAM-to-SRAM path will
-show up first as slow-corner setup slack, now +1.9 ns.
+SRAM clock-to-output delay alone is 5.3 ns in the slow corner. Before the wire-RC fix, placement and global-route parasitics were
+about 3 ns more optimistic than the final extraction, so the resizer saw no setup violation, and hold repair then added delay
+to the same paths (PR #7 gives the numbers: -2.55 ns slack after routing with the default settings). PR #7 closed it with
+`PL_RESIZER_SETUP_SLACK_MARGIN` and `GRT_RESIZER_SETUP_SLACK_MARGIN` of 4.0, `RUN_POST_GRT_RESIZER_TIMING` and
+`PL_TIMING_DRIVEN` on, which are still set. With the wire model corrected, the estimate and the extraction agree much better;
+the margins were not reduced, and the slow-corner setup slack rose from +1.9 to +3.4 ns. A design change that lengthens the
+SRAM-to-SRAM path will show up first as slow-corner setup slack, and `pd_gate` fails below +0.5 ns.
 
 Before that change an interim run used a 20 ns clock (PR #3) so that the power-grid fix could be checked in isolation.
 
