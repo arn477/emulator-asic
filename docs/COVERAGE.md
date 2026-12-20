@@ -4,7 +4,8 @@ All numbers come from `scripts/coverage.py` (one command, about 4 minutes on an 
 `metronome-dev` container; it prints the same tables). Run it as `py scripts/coverage.py` after `. scripts/env.sh`.
 CI runs it in `.github/workflows/coverage.yaml` (informational, uploads the report as an artifact).
 The figures below are from one run with the CI parameters of the lockstep job: 64 seeds x 8000 cycles, plus the whole cocotb
-protocol suite (78 tests in 10 modules, all passing). Treat them as a snapshot, not as a gate.
+protocol suite as it was at commit ef79b79 (78 tests in 10 modules, all passing). The suite has 93 tests now and the figures
+have not been re-run since. Treat them as a snapshot, not as a gate.
 
 ## Method
 

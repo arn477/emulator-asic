@@ -73,12 +73,12 @@ the statement "no human review is claimed" above and below is no longer true.
 | Layer | Method | What it covers |
 |---|---|---|
 | Specification | `docs/ISA.md` | Normative. Everything else is measured against it. |
-| Assembler, model, ISA parity | `cd sw && python3 -m unittest discover -s tests` (CI: `verify`, entry `unit`) | 161 tests: 42 assembler, 99 golden model (hand-derived values), 6 against published CRC vectors, 14 parity tests that `isa.sv` and the RTL register decode match `isa.py` and `regs.py`; the same run checks that the generated tables in `docs/ISA.md` are current. |
+| Assembler, model, ISA parity | `cd sw && python3 -m unittest discover -s tests` (CI: `verify`, entry `unit`) | 187 tests: 58 assembler and timing checker, 99 golden model (hand-derived values), 6 against published CRC vectors, 3 soundness tests of the timing checker (random programs plus deterministic wait.t shapes), 7 byte-spacing sweeps of the CAN prefetch (`test_can_fetch.py`), 14 parity tests that `isa.sv` and the RTL register decode match `isa.py` and `regs.py`; the same run checks that the generated tables in `docs/ISA.md` are current. |
 | RTL against model | Random lockstep, `scripts/lockstep.py` | Whole-state comparison of 4 lanes every cycle |
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 39 planted RTL bugs, each must be detected |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 82 cocotb tests against independent bus models, see the table in section 5 |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 93 cocotb tests against independent bus models, see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 34 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
 | Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 116 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
@@ -221,12 +221,12 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_misc.py` | 4: PS/2 receive, PS/2 send, 1-Wire ROM read, WS2812 | `ps2_host`, `onewire`, `ws2812` | `models/misc.py` |
 | `test_published.py` | 3: captured Ethernet frame received and transmitted, USB-IF data packets accepted (section 8) | `eth_rx`, `eth_tx`, `usb_ls_device` | `models/eth10.py`, `models/usb_ls.py` |
 | `test_bridge.py` | 4: UART to SPI bridge at two speeds, byte-match trigger at two delays | `bridge_*`, `trigger_*` | `models/uart.py`, `models/spi.py` |
-| `test_can.py` | 12: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error | `can` | `models/can.py` |
+| `test_can.py` | 23: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
 
-(Counts are of `def test_*` functions in the files; they add up to the 82 that CI reports, with the 3 tests of `test_published.py`, section 8.)
+(Counts are of `def test_*` functions in the files; they add up to the 93 that CI reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `82 tests, 0 failed`.
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `93 tests, 0 failed`.
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -297,7 +297,7 @@ These checks still share the stimulus with the tests and do not replace a test a
 - **The `@` guarantee is conditional** (assumptions 4 to 6 above). For a fractional period, with `TRACK` on, after a
   `WAIT.T` timeout or a write to the timer registers, `LATE == 0` is not proved to mean "on the grid". ISA.md states the
   guarantee without these conditions.
-- **FIFO stalls are outside the static timing check** (they are listed as assumptions in the assembler's output; `.bound` is an author assertion; the checker's soundness is tested against the golden model on random programs in `sw/tests/test_timing_soundness.py`, not proved) and `lane_latek` is bounded to 24 cycles.
+- **FIFO stalls are outside the static timing check** (they are listed as assumptions in the assembler's output; `.bound` is an author assertion; the checker's soundness is tested against the golden model on random programs and on deterministic wait.t shapes (wait loops, a wait entered after its tick) in `sw/tests/test_timing_soundness.py`, not proved; `.targets` and `.bound` are author claims) and `lane_latek` is bounded to 24 cycles.
 - **Four unrelated protocols running at once on the four lanes** have not been tested together.
 - **Reset and clock domain behaviour, power, the I/O pad behaviour of open-drain pins and metastability** of the two-flop
   input synchroniser are not simulated or analysed beyond the RTL.
@@ -313,8 +313,8 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 
 ```
 . scripts/env.sh
-(cd sw && python3 -m unittest discover -s tests)   # 161 tests
-py test/run.py                                     # 82 protocol tests
+(cd sw && python3 -m unittest discover -s tests)   # 187 tests
+py test/run.py                                     # 93 protocol tests
 py test/run.py --blocks                            # 34 lane block tests
 py scripts/sigrok_check.py                         # needs sigrok-cli; about 70 s
 py scripts/lockstep.py --seeds 64 --cycles 8000

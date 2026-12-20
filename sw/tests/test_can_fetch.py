@@ -46,14 +46,16 @@ class Bench:
         self.pushes = []        # (cycle, byte)
 
     def run(self, n, ext_bits=None, ext_start=0, pushes=()):
-        pend = dict(pushes)
+        self.queue = getattr(self, 'queue', []) + sorted(pushes)     # (cycle, byte): a byte waits while the TX FIFO is full
         for _ in range(n):
             if ext_bits is not None and ext_start <= self.t < ext_start + len(ext_bits) * P:
                 self.ext = ext_bits[(self.t - ext_start) // P]
             else:
                 self.ext = 1
             own = (self.ln.out & 1) if (self.ln.oe & 1) else 1
-            hp = {0: (0, pend[self.t])} if self.t in pend else None
+            hp = None
+            if self.queue and self.queue[0][0] <= self.t and len(self.ln.tx) < 8:
+                hp = {0: (0, self.queue.pop(0)[1])}
             self.c.step(run=(1, 0, 0, 0), ins=(self.ext & own, 0, 0, 0), host_push=hp, host_pop=(0,))
             self.tx.append((self.ln.out & 1) if (self.ln.oe & 1) else 1)
             self.t += 1
@@ -113,8 +115,7 @@ class FetchSpacing(unittest.TestCase):
                 b = Bench().run(start)
                 what = "RX frame, spacing %d, first byte %d cycles after SOF" % (s, off)
                 b.run(end + 4 * s + 130 * P - b.t, ext_bits=rx, ext_start=start, pushes=spaced(start + off, s, hb))
-                sof = b.first_low(start + 15 * P)     # after the RX frame's ACK slot is the lane's own SOF
-                # the first low of the lane's own output is its ACK slot: look after the received frame ends
+                # the lane's own output is low in the ACK slot: look for its SOF after the received frame ends
                 sof = b.first_low(end)
                 self.assertIsNotNone(sof, "no frame sent: " + what)
                 b.check_state(self, self.CID, self.DATA, what)
@@ -132,7 +133,6 @@ class FetchSpacing(unittest.TestCase):
                 b = Bench().run(self.HUNT)
                 what = "TX frame, spacing %d, first byte of frame 2 %d cycles after SOF 1" % (s, off)
                 pushes = spaced(self.HUNT, 1, h1)
-                sof1 = self.HUNT + len(h1) + 2 * P      # approximate: found below
                 pushes += spaced(self.HUNT + off, s, h2)
                 b.run(self.HUNT + len(w1) * P + 4 * s + 150 * P - b.t, pushes=pushes)
                 sof1 = b.first_low(self.HUNT)
@@ -142,6 +142,75 @@ class FetchSpacing(unittest.TestCase):
                 self.assertIsNotNone(sof2, "second frame not sent: " + what)
                 b.check_state(self, self.CID, self.DATA, what)
                 b.check_frame(self, sof2, self.CID, self.DATA)
+
+    def test_long_frames_every_spacing(self):
+        """6 and 8 data bytes: the fetch needs a second data call after the last tick (and the TX FIFO holds only 8)."""
+        for data in (bytes(range(1, 7)), bytes(range(0x81, 0x89))):
+            hb = host_bytes(self.CID, data)
+            for s in range(1, 151, 4):
+                b = Bench().run(self.HUNT)
+                b.run(self.HUNT + len(hb) * s + 120 * P - b.t, pushes=spaced(self.HUNT, s, hb))
+                what = "idle, %d data bytes, spacing %d" % (len(data), s)
+                sof = b.first_low(self.HUNT)
+                self.assertIsNotNone(sof, "no frame sent: " + what)
+                b.check_state(self, self.CID, data, what)
+                b.check_frame(self, sof, self.CID, data)
+
+    def test_long_frame_after_a_transmitted_frame(self):
+        f1 = (0x123, bytes([1, 2, 3, 4, 5, 6]))
+        w1 = wire(*f1)
+        data = bytes(range(0x91, 0x99))
+        h2 = host_bytes(self.CID, data)
+        for s in (1, 9, 20, 30, 45, 75, 149):
+            for off in (40 * P, len(w1) * P - 14 * P, len(w1) * P - 9 * P, len(w1) * P - 3 * P):
+                b = Bench().run(self.HUNT)
+                what = "TX frame then 8 data bytes, spacing %d, offset %d" % (s, off)
+                b.run(self.HUNT + len(w1) * P + len(h2) * s + 200 * P - b.t,
+                      pushes=spaced(self.HUNT, 1, host_bytes(*f1)) + spaced(self.HUNT + off, s, h2))
+                sof1 = b.first_low(self.HUNT)
+                b.check_frame(self, sof1, *f1)
+                sof2 = b.first_low(sof1 + (len(w1) - 10) * P)
+                self.assertIsNotNone(sof2, "second frame not sent: " + what)
+                b.check_state(self, self.CID, data, what)
+                b.check_frame(self, sof2, self.CID, data)
+
+    def test_arbitration_loss_then_retry(self):
+        """The winner (lower ID) starts on the same bit; the lane receives it and then sends its own frame, bit-exact."""
+        win = wire(0x123, bytes([9, 8]))
+        for data in (self.DATA, bytes(range(1, 7))):
+            hb = host_bytes(self.CID, data)
+            for s in (1, 7, 13, 20, 30, 45, 60, 99, 149):
+                ref = Bench().run(self.HUNT)
+                ref.run(self.HUNT + len(hb) * s + 30 * P - ref.t, pushes=spaced(self.HUNT, s, hb))
+                sof_ref = ref.first_low(self.HUNT)       # when the lane alone would start
+                b = Bench().run(self.HUNT)
+                end = sof_ref + len(win) * P
+                what = "arbitration loss, %d data bytes, spacing %d" % (len(data), s)
+                b.run(end + 150 * P - b.t, ext_bits=win, ext_start=sof_ref, pushes=spaced(self.HUNT, s, hb))
+                # arbitration really was lost: the lane drives nothing dominant after the arbitration field until the ACK slot
+                self.assertTrue(all(v == 1 for v in b.tx[sof_ref + 14 * P: sof_ref + (len(win) - 13) * P]), what)
+                sof = b.first_low(end - 10 * P)
+                self.assertIsNotNone(sof, "no retry: " + what)
+                b.check_state(self, self.CID, data, what)
+                b.check_frame(self, sof, self.CID, data)
+
+    def test_error_frame_then_send(self):
+        """A received frame with a corrupted bit (CRC / stuff error) while a frame is queued: the lane hunts for 11
+        recessive bits and then sends its frame."""
+        for data in (self.DATA, bytes(range(1, 7))):
+            hb = host_bytes(self.CID, data)
+            for flip in (30, 38):           # a data bit, then a CRC-area bit of the 2-byte frame
+                bad = wire(0x123, bytes([9, 8]))
+                bad[flip] ^= 1
+                for s in (1, 9, 20, 30, 50, 100):
+                    b = Bench().run(self.HUNT)
+                    end = self.HUNT + len(bad) * P
+                    what = "error frame (bit %d), %d data bytes, spacing %d" % (flip, len(data), s)
+                    b.run(end + 200 * P - b.t, ext_bits=bad, ext_start=self.HUNT, pushes=spaced(self.HUNT + 20 * P, s, hb))
+                    sof = b.first_low(end - 3 * P)
+                    self.assertIsNotNone(sof, "no frame sent: " + what)
+                    b.check_state(self, self.CID, data, what)
+                    b.check_frame(self, sof, self.CID, data)
 
 
 if __name__ == "__main__":
