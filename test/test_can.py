@@ -131,6 +131,59 @@ async def test_tx_125k_plus(dut):
     await tx_frames(dut, 125000, 5000, 4, 6)
 
 
+async def back_to_back(dut, baud, ppm=0, ndata=6, max_extra=1.0):
+    """Two 8-byte frames: the second is queued while the first is on the wire (the first one is 100+ bit times long), so the lane prefetches it in the
+    intermission.  Checks the reports, that LATE stays 0 and that the second SOF follows after exactly the
+    3-bit intermission (no extra bit)."""
+    c, node = await setup(dut, baud, ppm)
+    frames = [(0x123, bytes(range(1, ndata + 1))), (0x2A5, bytes([0xFF, 0x00, 0x55, 0xAA, 0xFF, 0xFF, 0x0F, 0xF0][:ndata]))]
+    t1 = cocotb.start_soon(node.recv(timeout_us=20000))
+    await c.send(0, host_frame(*frames[0]))
+    await c.send(0, host_frame(*frames[1]))   # queued before the first frame ends (the host port is slow at 1 Mbit/s)
+    f1 = await t1
+    f2 = await node.recv(timeout_us=20000)
+    for f, (cid, data) in zip((f1, f2), frames):
+        assert (f.id, f.rtr, f.dlc, f.data) == (cid, False, ndata, data), f
+        assert f.acked
+    assert await record(c) == [0x10] and await record(c) == [0x10]
+    bits, _ = build_frame_bits(frames[0][0], frames[0][1])
+    expect = len(wire_bits(bits))       # SOF..IFS3 of frame 1, in bit times
+    # the chip drives nothing dominant after its last CRC bit: the next falling edge is the SOF of frame 2
+    first = next(t for t, v in zip(node._t, node._v) if v == 0)
+    second = next(t for t, v in zip(node._t, node._v) if v == 0 and t > first + (expect - 12) * node.bit_ps)
+    extra = (second - first) / node.bit_ps - expect
+    dut._log.info("back-to-back at %d baud: SOF to SOF %.2f bits, frame 1 incl. 3-bit intermission %d, extra %.2f"
+                  % (baud, (second - first) / node.bit_ps, expect, extra))
+    assert -0.1 <= extra < max_extra, f"extra {extra:.2f} bit(s) between the frames"
+    await c.check_no_late()
+
+
+@cocotb.test()
+async def test_back_to_back_1m(dut):
+    await back_to_back(dut, 1000000, -5000)
+
+
+@cocotb.test()
+async def test_back_to_back_500k(dut):
+    await back_to_back(dut, 500000)
+
+
+@cocotb.test()
+async def test_back_to_back_125k(dut):
+    await back_to_back(dut, 125000)
+
+
+@cocotb.test()
+async def test_back_to_back_8_data_bytes_1m(dut):
+    """8 data bytes: the last two are pushed by the host after the header pop; LATE must stay 0 whatever the host does."""
+    await back_to_back(dut, 1000000, -5000, ndata=8, max_extra=1000)
+
+
+@cocotb.test()
+async def test_back_to_back_8_data_bytes_500k(dut):
+    await back_to_back(dut, 500000, 0, ndata=8, max_extra=1000)
+
+
 @cocotb.test()
 async def test_tx_no_ack(dut):
     c, node = await setup(dut, 500000, 0, ack=False)

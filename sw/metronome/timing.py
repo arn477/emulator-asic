@@ -33,7 +33,7 @@ class TimingEntry:
     """Result for one `@` instruction.  kind: ok | violation | unbounded | unanchored."""
 
     def __init__(self, addr, line, kind, slack, path, budget=None, anchor=None,
-                 suppressed=False, lines=None):
+                 lines=None):
         self.addr = addr
         self.line = line
         self.kind = kind
@@ -41,7 +41,6 @@ class TimingEntry:
         self.path = path
         self.budget = budget
         self.anchor = anchor
-        self.suppressed = suppressed
         self.lines = lines or {}
 
     def path_text(self):
@@ -108,16 +107,15 @@ def _tarjan(nodes, succs):
     return out
 
 
-def analyze(words, period_at, slack_ok, line_of, targets=None, code_ptrs=(), bounds=None, no_stall=()):
+def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
     """Returns (entries, assumptions, notes, warnings).
 
-    period_at: addr -> `.period` in force; slack_ok: set of addrs; line_of: addr -> source line.
+    period_at: addr -> `.period` in force; line_of: addr -> source line.
     targets: addr of a `jr`/`ret` -> list of addresses it may reach (`.targets`).
     code_ptrs: addresses of code labels whose value is materialised (lea/li/.word), the
     fallback destination set of an unannotated `jr` or `ret` through an untracked `lr`.
     warnings: [(addr, text)] problems that leave the timing unproven (indirect jumps without
     `.targets`, possible OUT/IN stalls, `.period` differing from the PERIOD register).
-    no_stall: addresses of `@out`/`@in` the author asserts cannot stall (`.no_stall`).
     bounds: addr of a br/djnz/jmp -> N (`.bound N`): its taken edge is followed at most N times
     between two anchors.
     """
@@ -396,7 +394,6 @@ def analyze(words, period_at, slack_ok, line_of, targets=None, code_ptrs=(), bou
             if v is None or v & 4:
                 apush = True
     bad_out, ap_out, ld_out, bad_per, note_per, F_trk = {}, set(), set(), {}, {}, {}
-    asserted = set()
     for s in order:
         a = s[0]
         i = get(a)
@@ -410,8 +407,6 @@ def analyze(words, period_at, slack_ok, line_of, targets=None, code_ptrs=(), bou
                     ap_out.add(a)
                 elif ld:
                     ld_out.add(a)
-                elif a in no_stall:
-                    asserted.add(a)
                 else:
                     bad_out[a] = loc
         if i.at and i.kind == "in" and i.f["w"] != 3 and apush and a not in seen_addr:
@@ -432,9 +427,6 @@ def analyze(words, period_at, slack_ok, line_of, targets=None, code_ptrs=(), bou
             assumptions.append("0x%03X (line %s): @out assumed not to stall: the output shift register was loaded "
                                "(pull / mts osr / br !oe) on every path, but the bit count is not tracked here"
                                % (a, line_of.get(a, "?")))
-    for a in sorted(asserted - set(bad_out)):
-        assumptions.append("0x%03X (line %s): @out assumed not to stall (.no_stall): the output shift register "
-                           "is not provably loaded on every path" % (a, line_of.get(a, "?")))
     for a, (loc, per) in sorted(note_per.items()):
         if a not in bad_per:
             notes.append("%s: .period %d is below PERIOD = %d%s; the checker uses the shorter budget"
@@ -594,7 +586,7 @@ def analyze(words, period_at, slack_ok, line_of, targets=None, code_ptrs=(), bou
             path = [T]
         entries.append(TimingEntry(
             T, line_of.get(T), kind, r["slack"], path, r["budget"], r["anchor"],
-            T in slack_ok, line_of))
+            line_of))
     return entries, assumptions, notes, warnings
 
 

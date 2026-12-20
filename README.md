@@ -185,13 +185,13 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | PS/2 host | `ps2_host.asm` | 1 | 111 | `test_misc.py` | |
 | 1-Wire master | `onewire.asm` | 1 | 95 | `test_misc.py` | standard speed |
 | WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
-| CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
+| CAN 2.0A node | `can.asm` | 1 | 480 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
 All 82 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
 72 protocol tests. All 22 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
-loop is bounded (`.bound`). At 1 Mbit/s the checker reports that the worst-case TX prefetch (8 data bytes) overruns one bit time;
-that is a documented `.slack_ok` (the intermission is then one bit longer).
+loop is bounded (`.bound`). The next-frame prefetch is split into a header part and a data part, each inside one tick interval of the
+intermission, so every `@` has non-negative slack at all supported rates (minimum 2 cycles at 1 Mbit/s).
 
 Two demos use lanes together (`test_bridge.py`):
 

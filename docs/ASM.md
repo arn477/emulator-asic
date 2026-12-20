@@ -15,10 +15,8 @@ Directives:
 | `.word expr, ...` | 16-bit data words |
 | `.byte expr, "text", ...` | bytes packed low byte first, padded with 0 to a word |
 | `.period expr` | tells the timing checker the tick period (integer cycles) from here on, until the next `.period`. Emits nothing |
-| `.slack_ok` | suppress the timing result (violation or warning) of the next `@` instruction. Use with a comment saying why |
 | `.targets l1, l2, ...` | next instruction must be a `jr` or a `ret`: the labels it can reach (see the timing checker) |
 | `.bound N` | next instruction must be a `br`, `djnz` or `jmp`: its taken edge is followed at most N times between two anchors (bounds an anchor-free loop) |
-| `.no_stall` | next instruction must be an `out`/`in` form: asserts it never stalls (OSR loaded on a path the checker cannot see). Listed as an assumption |
 
 Instructions:
 
@@ -97,13 +95,13 @@ and `unanchored` (reachable without a preceding `sync`/`@`: warnings). Beyond th
   `@out` is accepted silently when the checker can count the bits (`pull` / `mts osr` / `br !oe` before it on every path, fewer
   bits used than loaded); when the OSR is loaded on every path but the bits are used in loops, or the automatic pull is on
   (`mts mode` with APULL on every path), it is an assumption. With no load on some path it is a warning: `pull`/`mts osr` first, branch with
-  `br !oe`, or assert it with `.no_stall` when the path is infeasible.
+  `br !oe`, or put a `br oe, error` guard in front of it: the guard makes the OSR non-empty on the other edge, so the `@out` is proven.
 - `.period` above the value the program has written to PERIOD on every path before this `sync`/`@` (the checker would be
   optimistic). A smaller `.period` is pessimistic and only a note (expected with `mode.TRACK`).
 
 **Assumptions** (listed by default, do not fail `--strict`): `pull`, `pop`, `push`, `psh` do not stall on their FIFO;
 `@in` does not find the RX FIFO full when APUSH may be on; the automatic pull finds TX data; OSR bit counts that the checker cannot
-follow through loops; loops under `.bound`; `.no_stall`.
+follow through loops; loops under `.bound`.
 
 **Not checked**: a stall of a non-`@` `out`/`in` (it lengthens a path the checker costs at 1 cycle); a PERIOD computed at run time or
 loaded from a memory word; `FRAC` (a fractional period) and `TRACK` (tick re-centring): the firmware's `.period` has to be

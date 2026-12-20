@@ -43,6 +43,8 @@
 .equ V_LOST 9
 .equ V_TXRDY 10
 .equ V_CNT 11
+.equ V_PFN 12            ; data bytes of the fetched frame still to pop, + 1 (0 = none pending)
+.equ V_PFP 13            ; where they go
 .equ TXB 0x1F0
 .equ RXB 0x1E0
 .equ RXD (RXB+7)
@@ -62,6 +64,7 @@ start:
         sete d0=1
         st r7, [r7+V_TXRDY]
         st r7, [r7+V_LOST]
+        st r7, [r7+V_PFN]
         call hunt
 idle:
         mov r4, r7
@@ -75,7 +78,9 @@ i_l:
         br txne, i_fetch
         jmp i_l
 i_fetch:
-        call txfetch
+        call txhdr
+        call txdat
+        call txdat
         br !p0, rx_start
 i_tx2:
         ldi r0, MODE_TX
@@ -146,7 +151,8 @@ g_txn:
         mfs r0, cnt              ; run before this bit (needed to repair run after an arbitration loss)
         st r0, [r7+V_CNT]
 .period P
-        .no_stall                ; only reached when transmitting (r4 != 0), and then the OSR is loaded
+        br oe, j1_bit            ; never taken while transmitting (txld refills the OSR every 8 bits); makes the
+                                 ; @out below provably stall-free instead of a bit error turning into a late tick
         @out d0, run             ; run step on the intended bit (an `in` run step would see bit == b)
         br bit, g_t1
         dly D1
@@ -372,19 +378,16 @@ t_e:    @in i0
         tst r4, r4
         br z, t_f0
         st r7, [r7+V_TXRDY]      ; own frame finished (acked or not)
-t_f0:   dly.t 1
-        ld r0, [r7+V_TXRDY]      ; prefetch the next TX frame during the intermission so that
-        cmpi r0, 0               ; the lane can join an SOF at the end of IFS3
-        br !z, t_nf
-        br !txne, t_nf
-        call txfetch
-        ; Worst case (8 data bytes queued, BAUD above ~540000): the prefetch above is longer than one bit time,
-        ; so this tick is taken one bit late and the intermission lasts one bit longer (the checker proves it
-        ; at the default 500 kbit/s and reports the overrun at 1 Mbit/s).  Harmless: the frame still goes out
-        ; from idle, it just no longer joins an SOF at the very end of IFS3.
-        .slack_ok
+t_f0:   ld r0, [r7+V_TXRDY]      ; prefetch the next TX frame in the first two intermission bits so that the lane
+        cmpi r0, 0               ; can join an SOF at the end of IFS3.  The work is split so that each part fits
+        br !z, t_h1              ; between two ticks even at 1 Mbit/s: header now, data bytes after the next tick
+        br !txne, t_h1
+        call txhdr
+t_h1:   dly.t 1
+        call txdat
 t_nf:   dly.t 1
-        dly (HALFP-4)
+        call txdat               ; bytes 7 and 8 of a long frame (they were not in the FIFO yet): may wait for the host
+        dly (HALFP-10)
         call report
         jmp idle
 j2_form: jmp err_form
@@ -400,12 +403,11 @@ report:
         psh r0
         st r7, [r7+V_LOST]
 rp1:    tst r4, r4
-        br z, rp_rx
-        st r7, [r7+V_TXRDY]
+        br z, rp_rx              ; (V_TXRDY is not touched: it may hold the prefetched next frame)
         li r0, 0x110
         cmpi r2, 1
         br z, rp_t
-        li r0, 0x111
+        addi r0, 1
 rp_t:   psh r0
         ret
 rp_rx:
@@ -480,60 +482,83 @@ rp_p:   psh r0
         br !z, rp_l
         ret
 ; ---- TX descriptor fetch ----
-txfetch:
-        pop r1
-        pop r2
+; Two call-only routines (one link register): txhdr pops the two header bytes and builds the descriptor in TXB; txdat pops
+; up to 6 of the data bytes still pending (a second call takes the rest; TXRDY is set when none are left).  The TX FIFO holds 8
+; entries: header + 6 data bytes can be queued while the previous frame is on the wire, bytes 7 and 8 only after the header
+; has been popped, so the intermission pops 6 right after the header (each part inside one tick interval, also at 1 Mbit/s)
+; and the last two where no tick is pending (they may wait for the host).  r2 and r4 are left alone (the TX report needs
+; them).  From idle both run back to back.
+txhdr:
+        pop r1                   ; ID[10:3]
+        pop r6                   ; ID[2:0] << 5 | RTR << 4 | DLC
         li r5, TXB
-        st r7, [r5+0]
         st r1, [r5+1]
-        ldi r0, 0xE0
-        mov r3, r2
-        and r3, r0
-        st r3, [r5+2]
+        st r6, [r5+2]            ; the OSR takes ID[2:0] from its top bits, the rest is ignored
         ldi r0, 15
-        mov r6, r2
-        and r6, r0               ; dlc
         mov r3, r6
-        shl r3, r3
-        ldi r0, 0x10
-        mov r1, r2
-        and r1, r0
+        and r3, r0               ; dlc
+        shl r0, r3
+        ldi r1, 0x10
+        and r1, r6
         shl r1, r1
         shl r1, r1
         shl r1, r1
-        or r3, r1
-        st r3, [r5+3]
+        or r0, r1
+        st r0, [r5+3]
         cmpi r1, 0
-        br !z, tf_done
-        mov r2, r6
-        cmpi r2, 9
-        br !c, tf_n
-        ldi r2, 8
-tf_n:   addi r5, 4
-tf_l:   cmpi r2, 0
-        br z, tf_done
-        pop r0
+        br z, th_d
+        ldi r3, 0                ; RTR: no data bytes
+        jmp th_s
+th_d:   cmpi r3, 9
+        br !c, th_s
+        ldi r3, 8
+th_s:   addi r5, 4
+        st r5, [r7+V_PFP]
+        addi r3, 1
+        st r3, [r7+V_PFN]
+        ret
+txdat:                           ; pops up to 6 of the pending data bytes; TXRDY when none are left
+        ld r3, [r7+V_PFN]
+        tst r3, r3
+        br z, td_ret
+        ldi r1, 0
+        addi r3, -1              ; n = data bytes pending
+        ld r5, [r7+V_PFP]
+        br z, td_end
+        cmpi r3, 7
+        br !c, td_l
+        mov r1, r3               ; more than 6: the rest stays pending
+        addi r1, -6
+        ldi r3, 6
+td_l:   pop r0
         st r0, [r5+0]
         addi r5, 1
-        addi r2, -1
-        .bound 8                 ; DLC is clamped to 8 above
-        jmp tf_l
-tf_done:
+        .bound 5
+        djnz r3, td_l
+td_end: st r5, [r7+V_PFP]
+        tst r1, r1
+        br z, td_ok
+        addi r1, 1
+        st r1, [r7+V_PFN]
+        ret
+td_ok:  st r7, [r7+V_PFN]
         ldi r0, 1
         st r0, [r7+V_TXRDY]
-        ret
+td_ret: ret
 ; ---- error exits ----
 err_crc:
-        li r0, 0x130
-        jmp err_rep
+        ldi r0, 0x30
+        jmp err_tag
 err_form:
-        li r0, 0x131
-        jmp err_rep
+        ldi r0, 0x31
+        jmp err_tag
 err_stuff:
-        li r0, 0x132
-        jmp err_rep
+        ldi r0, 0x32
+        jmp err_tag
 err_bit:
-        li r0, 0x133
+        ldi r0, 0x33
+err_tag:
+        ldih r0, 1               ; tag: last byte of the record
 err_rep:
         psh r0
         tst r4, r4

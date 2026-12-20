@@ -389,7 +389,7 @@ class Chip:
         with open(full, encoding="utf-8") as f:
             src = f.read()
         prog = assemble(src, defines=defines, filename=full)
-        bad = [t for t in prog.timing if t.kind == "violation" and not t.suppressed]
+        bad = [t for t in prog.timing if t.kind == "violation"]
         assert not bad, f"timing violations in {path}: " + "; ".join(
             f"line {t.line} slack {t.slack}" for t in bad)
         await self.load(lane, prog.words, 0, reset=reset)

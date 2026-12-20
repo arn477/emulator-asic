@@ -387,12 +387,6 @@ class Timing(unittest.TestCase):
         p, t = timing_of("sync 10\nnop\n@out d0\nhalt\n")
         self.assertEqual(t, {})
 
-    def test_slack_ok(self):
-        p, t = timing_of(".period 4\nsync 4\nnop\nnop\nnop\nnop\n.slack_ok\n@setp d0=1\nhalt\n")
-        self.assertEqual(t[5].kind, "violation")
-        self.assertTrue(t[5].suppressed)
-        self.assertEqual(p.timing_diagnostics(), [])
-
     def test_period_changes(self):
         src = ".period 100\nsync 100\n@out d0\n.period 4\nnop\nnop\nnop\nnop\n@out d0\nhalt\n"
         p, t = timing_of(src)
@@ -485,11 +479,6 @@ class TimingSoundness(unittest.TestCase):
         self.assertEqual(w, [])      # loaded on every path: bit count only an assumption
         self.assertTrue(any("bit count" in a for a in p.assumptions))
 
-    def test_out_no_stall_directive(self):
-        p, w = diags(".period 8\nsync 8\n.no_stall\n@out d0\nhalt\n", "warning")
-        self.assertEqual(w, [])
-        self.assertTrue(any("no_stall" in a for a in p.assumptions))
-
     def test_in_with_apush(self):
         p, _ = diags(".period 8\nldi r0, 4\nmts mode, r0\nsync 8\n@in i0\nhalt\n")
         self.assertTrue(any("full RX FIFO" in a for a in p.assumptions))
@@ -572,6 +561,8 @@ class TimingSoundness(unittest.TestCase):
             with open(f, encoding="utf-8") as fh:
                 p = assemble(fh.read(), filename=f)
             self.assertEqual(p.timing_diagnostics(), [], f)
+            if f.endswith("can.asm"):    # RX / TX buffers start at 0x1E0: code must not reach them
+                self.assertLessEqual(len(p.words), 0x1E0)
 
 
 if __name__ == "__main__":
