@@ -2,8 +2,8 @@
 
 This document says what was checked, how, and what was not. Every number below comes from a file in this repository or
 from a CI run, and is paired with the command or CI job that reproduces it. Unless stated otherwise the CI figures are
-from the run of the workflows `verify`, `gl_smoke`, `coverage`, `lint` and `synth_gate` on commit `e64efc1` of `main`
-(`gh run list --repo arn477/emulator-asic --branch main`); the post-layout figures are from `gds` run 50638079578 (PR #17).
+from the runs of the workflows `verify` (run 50652612141), `gl_smoke`, `lint` and `synth_gate` on commit `843b17c` of the
+branch `review-backlog` (PR #19; `gh run list --repo arn477/emulator-asic --branch review-backlog`); the post-layout figures are from `gds` run 50638079578 (PR #17).
 
 ## How AI tools were used
 
@@ -142,21 +142,21 @@ host traffic were improved until all were caught, so this number measures the fi
 `fifo_props.sv`, `spi_props.sv`) that instantiate it and read internal signals by hierarchical reference. The
 specification-level decode inside the properties is written separately from the RTL's decode.
 
-CI job `formal` on `main` (`bash scripts/formal.sh`, ends with `FORMAL_RESULT: PASS`): **12 of 12 tasks PASS**. Times below are
-from that run.
+CI job `formal` of that `verify` run (`bash scripts/formal.sh`, ends with `FORMAL_RESULT: PASS`): **12 of 12 tasks PASS**. Times below are
+from that run; they vary by several seconds from run to run (`lane_latek` took 37 s, 46 s and 49 s in three runs).
 
 | Task | Mode and depth | What is proved | Time |
 |---|---|---|---|
 | `lane_grid` | prove (k-induction), 8 | An instruction with the `@` bit issues only when `tick \|\| pend`; exactly one tick is consumed per consuming instruction and none otherwise. | 2 s |
-| `lane_late` | prove, 12 | `LATE` soundness and completeness against an independent shadow timer: if `LATE` is clear every `@` event was on its grid slot, in order; `LATE` is set for no other reason. | 4 s |
-| `lane_latek` | **bmc, depth 24** | The same soundness direction (`bad -> late`) with a closed-form check `since == phase + k*PERIOD` (32-bit multiply). Bounded only. | 49 s |
+| `lane_late` | prove, 12 | `LATE` soundness and completeness against an independent shadow timer: if `LATE` is clear every `@` event was on its grid slot, in order; `LATE` is set for no other reason. | 3 s |
+| `lane_latek` | **bmc, depth 24** | The same soundness direction (`bad -> late`) with a closed-form check `since == phase + k*PERIOD` (32-bit multiply). Bounded only. | 46 s |
 | `lane_single` | prove, 8 | The issue condition for every opcode, one cycle per instruction, next `pc` for every branch kind, `lr`, fetch concurrent with issue (taken branches cost no cycle), state machine transitions. | 2 s |
 | `lane_out` | prove, 8 | Exact next value of `out`/`oe` for `OUT` (all widths, codings, pair, side), `IN` (CK only), `SETP`/`SETE`, `TGL`; unchanged when nothing issues. | 1 s |
-| `lane_fifo` | prove, 8 | No push when full, no pop when empty; push and pop conditions equal the ISA's (including autopull and its exclusions); `ocnt <= 8`, `icnt <= 7`. | 2 s |
+| `lane_fifo` | prove, 8 | No push when full, no pop when empty; push and pop conditions equal the ISA's (including autopull and its exclusions); `ocnt <= 8`, `icnt <= 7`. | 1 s |
 | `lane_timer` | prove, 8 | Exact next `tcnt`, `acc`, `late`, `now` per ISA 3.1. | 1 s |
 | `lane_cover` | cover, 40 | 15 reachability points (non-vacuity): see below. | 7 s |
-| `fifo_prove` | prove, 14 | A tracked entry is never corrupted or reordered; level equals pushes minus pops; `full`/`empty` exact; push when full and pop when empty are ignored. | 1 s |
-| `fifo_cover` | cover | 4 points | 1 s |
+| `fifo_prove` | prove, 14 | A tracked entry is never corrupted or reordered; level equals pushes minus pops; `full`/`empty` exact; push when full and pop when empty are ignored. | 2 s |
+| `fifo_cover` | cover | 4 points | under 1 s |
 | `spi_prove` | prove | `rd_commit` only after a `rd_load`, at most once per load, never while `CS_n` is high; a load outstanding when `CS_n` rises is forgotten. No SCK rate assumed. | 2 s |
 | `spi_cover` | cover | 3 points | 1 s |
 
@@ -195,7 +195,7 @@ events with `LATE` clear, an off-grid `@` setting `LATE`, two ticks available, t
 theirs. Without these, a proof could pass because its premises can never hold.
 
 **Teeth of the proofs.** `python formal/teeth.py` plants one bug at a time in a copy of the RTL (under `build/formal_teeth/`,
-never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` on `main`
+never in `src/`) and requires the named task to fail. The script contains 27 mutants. CI job `formal-teeth` (same run)
 prints `TEETH: 27/27 mutants caught`.
 
 **Findings.** `formal/README.md` records no RTL bug found by the proofs.
@@ -286,7 +286,7 @@ above (a common-mode failure). The checks in this section take their verdict fro
 
 | What | Checked against | Where |
 |---|---|---|
-| Pin-level behaviour of UART TX/RX, SPI controller (modes 0 to 3) and target, I2C controller and target (100 kHz, 400 kHz, 1 MHz; addresses, R/W, ACK/NACK, data, repeated START), USB low-speed (SYNC, PID, address/endpoint, data, CRC5 and CRC16 validity, request layer), CAN (ID, extended ID, RTR, DLC, data, ACK slot), 1-Wire (reset/presence, READ ROM, 8 ROM bytes), PS/2 (data, parity, stop), JTAG (TAP states, IDCODE, IR and DR scans), SWD (line reset, JTAG-to-SWD, DPIDR, CTRL/STAT, parity), WS2812 (colours, reset latch), DMX512 (break, MAB, start code and all 512 slots) | libsigrokdecode 0.5.3 decoders (`uart`, `spi`, `i2c`, `usb_signalling`/`usb_packet`/`usb_request`, `can`, `onewire_link`/`onewire_network`, `ps2`, `jtag`, `swd`, `rgb_led_ws281x`, `dmx512`), run by `sigrok-cli` on a VCD of the resolved pin levels (open-drain wired-AND included) | `scripts/sigrok_check.py`, scenarios in `test/xcheck_scenarios.py` (not a `test_*` module, so `py test/run.py` skips it). CI job `verify`, entry `sigrok`, about 130 s of simulation and decoding. |
+| Pin-level behaviour of UART TX/RX, SPI controller (modes 0 to 3) and target, I2C controller and target (100 kHz, 400 kHz, 1 MHz; addresses, R/W, ACK/NACK, data, repeated START), USB low-speed (SYNC, PID, address/endpoint, data, CRC5 and CRC16 validity, request layer), CAN (ID, extended ID, RTR, DLC, data, ACK slot), 1-Wire (reset/presence, READ ROM, 8 ROM bytes), PS/2 (data, parity, stop), JTAG (TAP states, IDCODE, IR and DR scans), SWD (line reset, JTAG-to-SWD, DPIDR, CTRL/STAT, parity), WS2812 (colours, reset latch), DMX512 (break, MAB, start code and all 512 slots) | libsigrokdecode 0.5.3 decoders (`uart`, `spi`, `i2c`, `usb_signalling`/`usb_packet`/`usb_request`, `can`, `onewire_link`/`onewire_network`, `ps2`, `jtag`, `swd`, `rgb_led_ws281x`, `dmx512`), run by `sigrok-cli` on a VCD of the resolved pin levels (open-drain wired-AND included) | `scripts/sigrok_check.py`, scenarios in `test/xcheck_scenarios.py` (not a `test_*` module, so `py test/run.py` skips it). CI job `verify`, entry `sigrok`, 21 scenarios, 206 s of simulation and decoding in the run cited above. |
 | CAN CRC-15 of every decoded frame (sigrok's CAN decoder does not check it) | the third-party `crccheck` library (uv group `xcheck`) | `scripts/sigrok_check.py` |
 | CRC-5/USB, CRC-8/MAXIM-DOW, CRC-15/CAN, CRC-16/USB, CRC-32/ISO-HDLC: check value over `123456789` and residue | RevEng CRC catalogue (https://reveng.sourceforge.io/crc-catalogue/all.htm) | golden model (`sw/tests/test_published.py`) and the RTL CRC unit, set up like the firmware does (`test/blocks/lane/test_published.py`) |
 | CRC5 of five token packets, CRC16 of two data packets, and the bit-exact NRZ packets | USB-IF, "Cyclic Redundancy Checks in USB" (https://www.usb.org/sites/default/files/crcdes.pdf, pages 5 and 6) | the same two files, plus `test/test_published.py`: the USB device firmware answers the published data packets and ignores a copy with one flipped bit |
@@ -340,7 +340,7 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 (cd sw && python3 -m unittest discover -s tests)   # 187 tests
 py test/run.py                                     # 101 protocol tests
 py test/run.py --blocks                            # 35 lane block tests
-py scripts/sigrok_check.py                         # needs sigrok-cli; about 130 s
+py scripts/sigrok_check.py                         # needs sigrok-cli; about 3.5 minutes
 py scripts/lockstep.py --seeds 64 --cycles 8000
 py scripts/mutate.py
 bash scripts/formal.sh
