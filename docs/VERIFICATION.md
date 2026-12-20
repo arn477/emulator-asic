@@ -8,8 +8,9 @@ of PR #7, which has the same `src/config.json` as `main`).
 
 ## How AI tools were used
 
-- The design and its integration were done by Claude (Claude Code): the specification [ISA.md](ISA.md), the RTL in `src/`,
-  the integration of the parts, and the debugging.
+- **The architecture is the authors' own.** Arnav Chaturvedi and Surya Vasudev planned it and keep refining it.
+- Claude (Claude Code) implemented it: the written specification [ISA.md](ISA.md), the RTL in `src/`, the integration of
+  the parts, and the debugging.
 - Claude Sonnet subagents, run in parallel, wrote the firmware (`fw/`), the golden model and assembler (`sw/metronome/`),
   the cocotb tests and device models (`test/`), the formal properties (`formal/`) and the scripts.
 - **Independent authorship is the main separation mechanism.** The golden model's header says it was "written only from
@@ -24,6 +25,42 @@ of PR #7, which has the same `src/config.json` as `main`).
   pushes). ISA.md was the reference: if a check failed it was a disagreement to be resolved against the document, but
   the document itself has not been reviewed by anyone against a real device or an outside specification.
 - **No human review of the RTL, the proofs or the tests is claimed here.**
+
+### Second phase: audit, implementation and hardening (December 2026)
+
+After the first version existed, the work continued in one Claude Code session directed by Surya Vasudev. Claude Code
+(Claude Opus) planned the work, briefed Claude Sonnet subagents, checked their results, and opened the pull requests.
+Each pull request (#1 to #10) was merged only after the authors approved it.
+
+- **Audit.** Five Sonnet subagents audited the repository independently and in parallel: the RTL, the Tiny Tapeout flow
+  and submission, the toolchain, the verification, and the firmware and write-up. Their findings set the work list.
+- **Work done by subagents and checked by Claude Code:**
+  - environment: the devcontainer and uv-managed Python
+  - single sources of truth: the file list from `info.yaml`, the register map in `regs.py`, generated ISA tables and a
+    parity test against the RTL
+  - verification: Verilator lint, line, toggle and functional coverage, lane block tests, a gate-level smoke list (and
+    the Icarus `delayed_*` net workaround it needed), random power-up runs, Yosys structural checks, a synthesis
+    regression gate, FPGA synthesis in CI
+  - physical implementation: diagnosing the first place-and-route failures, the SRAM power-grid fix (the LEF trim and
+    flow adapted from kdp1965/ihp-um-janestreet-prism, which documents the same problem), a local hardening script, and
+    timing closure at 60 MHz through flow settings
+  - firmware: the SPI controller's CS setup delay and the lane-to-lane SPI test
+  - documentation updates
+- **Decisions made by the authors:**
+  - the architecture itself, which they continue to refine
+  - which audit findings to act on
+  - keeping 60 MHz signoff instead of relaxing to 50 MHz
+  - rejecting a test-side workaround for the SPI first-byte failure in favour of fixing the firmware
+  - the repository layout
+- **Evidence that does not depend on the AI models agreeing with each other.** Several of the checks added in this phase
+  are not affected by the same-model-family weakness above, because the verdict comes from a tool, not from a model's
+  reading of the specification:
+  - the Tiny Tapeout precheck (DRC), LVS and post-layout static timing
+  - Verilator lint
+  - the Yosys structural checks
+  - the random power-up runs, which check that reset works whatever the flops power up as
+
+  The functional tests and proofs still carry that weakness.
 
 ## Authors' contribution and review (TO BE WRITTEN BY THE AUTHORS)
 
