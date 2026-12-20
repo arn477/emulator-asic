@@ -230,7 +230,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `src/` | RTL: `isa.sv` (package), `lane.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
 | `sw/metronome/` | Toolchain (the `metronome` Python package): `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `model.py` golden model, `isa.py` encodings, `regs.py` host register map, `gen_docs.py` (generates the tables in `docs/ISA.md`) |
 | `fw/` | Example firmware, one `.asm` file per lane program |
-| `docs/` | `ISA.md` (normative spec), `ASM.md`, `NEW_PROTOCOL.md` (how to add a protocol), `DESIGN.md`, `FLOORPLAN.md`, `info.md` (TT datasheet) |
+| `docs/` | `ISA.md` (normative spec), `ASM.md`, `NEW_PROTOCOL.md` (how to add a protocol), `DESIGN.md`, `PIO_COMPARISON.md` (lane versus RP2040/RP2350 PIO, with the gaps), `FLOORPLAN.md`, `info.md` (TT datasheet) |
 
 **Verification: what shows it works** (write-up in `docs/VERIFICATION.md`, numbers in `docs/COVERAGE.md`)
 
