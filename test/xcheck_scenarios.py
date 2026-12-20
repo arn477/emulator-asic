@@ -15,7 +15,7 @@ import random
 import cocotb
 
 import test_uart
-from harness import Chip, ROOT
+from harness import Chip, ROOT, CLK_PER_US
 from models.uart import UartRx, UartTx
 
 OUT = os.environ.get("XCHECK_OUT", os.path.join(ROOT, "build", "xcheck"))
@@ -348,6 +348,33 @@ async def ws2812(dut):
         sent.append(leds)
     await c.cycles(2000)
     finish(c, "ws2812", strings=sent, order="GRB")
+
+
+@cocotb.test()
+async def dmx512(dut):
+    """Chip is a DMX512 controller (fw/dmx512.asm): one full packet (start code + 512 slots, the length sigrok's decoder
+    needs to see the end of a packet) and one short packet that sigrok decodes up to its last slot."""
+    import test_dmx512
+    from models.dmx512 import DmxReceiver
+    os.makedirs(OUT, exist_ok=True)
+    c = Chip(dut)
+    await c.start()
+    rx = await test_dmx512.setup(c)
+    await c.cycles(100)                      # the firmware has put the line to MARK; before that the pad is not driven
+    c.vcd_start(os.path.join(OUT, "dmx512.vcd"), {"dmx": "uo2"})
+    rng = random.Random(0x512)
+    packets = [[0x00] + [rng.randrange(256) for _ in range(512)], [0x00] + [rng.randrange(256) for _ in range(5)]]
+    # One slot per 50 us from the host, so there is a few us of mark between slots (the firmware's "host is slower"
+    # path). sigrok 0.5.3 loses sync on gapless slots (it misses a start edge that falls on the sample it is
+    # switching state in); the gapless case is checked by the model in test_dmx512.py instead.
+    for p in packets:
+        for i, b in enumerate(p):
+            await c.send(0, [b], tag_last=(i == len(p) - 1))
+            # 130 cycles: an allowance for the SPI write, so the pacing is about 50 us per slot
+            await c.cycles((200 if i == 0 else 50) * CLK_PER_US - 130)   # i == 0: the lane is sending BREAK and MAB
+    await c.cycles(300 * CLK_PER_US)
+    assert [p["slots"] for p in rx.packets()] == packets
+    finish(c, "dmx512", packets=packets)
 
 
 @cocotb.test()

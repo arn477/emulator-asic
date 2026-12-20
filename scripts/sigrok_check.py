@@ -9,7 +9,7 @@ whose decoders were written (and used on real hardware) by other people:
                                          <out>/<name>.vcd (resolved pin levels, test/harness.py Chip.vcd_start) and
                                          <out>/<name>.json (the payload the test sent / expects: the stimulus);
   2. sigrok-cli decodes every VCD (uart, spi, i2c, usb_signalling/usb_packet/usb_request, can, onewire_link/network,
-     ps2, jtag, swd, rgb_led_ws281x) and this script compares the decoded transfers with the stimulus.
+     ps2, jtag, swd, rgb_led_ws281x, dmx512) and this script compares the decoded transfers with the stimulus.
 
 Usage:  py scripts/sigrok_check.py [--out DIR] [--no-sim] [-k REGEX]
 Exit status is non-zero when any scenario disagrees. Needs sigrok-cli (apt: sigrok-cli) and `crccheck` (uv group xcheck).
@@ -341,6 +341,30 @@ def check_ws2812(vcd, exp):
     return [] if rows == want else [f"WS2812 decoded {rows} != expected {want}"]
 
 
+def check_dmx512(vcd, exp):
+    """sigrok's dmx512 decoder: every break and MAB seen, the start code and slot values equal to what was sent, no
+    error annotation. The decoder (0.5.3) only ends a packet after 512 slots, so the short packet's slots are decoded
+    as the continuation of a new break/MAB and its last slot is the last annotation."""
+    errs = []
+    rows = sigrok(vcd, "dmx512:dmx=dmx", "dmx512=break:mab:start-code:channel:data")
+    kinds = {}
+    for _, _, t in rows:
+        kinds.setdefault(t.split(" ")[0], []).append(t)
+    if kinds.get("Break", []) != ["Break"] * len(exp["packets"]):
+        errs.append(f"DMX: {len(kinds.get('Break', []))} breaks decoded, {len(exp['packets'])} sent")
+    if kinds.get("MAB", []) != ["MAB"] * len(exp["packets"]):
+        errs.append(f"DMX: {len(kinds.get('MAB', []))} MABs decoded")
+    bad = sigrok(vcd, "dmx512:dmx=dmx", "dmx512=error")        # the decoder's own error annotation class
+    if bad:
+        errs.append(f"DMX decoder errors: {texts(bad)[:3]}")
+    got = [int(t.split(" / ")[0]) for _, _, t in rows if re.fullmatch(r"\d+ / 0x[0-9a-f]+", t)]
+    want = [b for p in exp["packets"] for b in p]
+    if got != want:
+        n = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+        errs.append(f"DMX: decoded {len(got)} bytes, sent {len(want)}; first difference at {n}")
+    return errs
+
+
 # ------------------------------------------------------------------------------------------------------------ main
 def scenarios(tmp):
     s = {"uart_tx": lambda v, e: check_uart(v, e, "txd"), "uart_rx": lambda v, e: check_uart(v, e, "rxd")}
@@ -357,6 +381,7 @@ def scenarios(tmp):
     s["jtag"] = check_jtag
     s["swd"] = check_swd
     s["ws2812"] = check_ws2812
+    s["dmx512"] = check_dmx512
     return s
 
 

@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import uart, spi, i2c, can, misc  # noqa: E402
+import uart, spi, i2c, can, misc, dmx512  # noqa: E402
 
 _n = 0
 
@@ -395,8 +395,62 @@ def misc_bits(g, r, b):
     return [int(c) for v in (g, r, b) for c in format(v, "08b")]
 
 
+# ------------------------------------------------------------------ DMX512
+def dmx_edges(slots, brk_us=100, mab_us=16, stop=2, msb_first=False, bit_ps=4_000_000, t=1_000_000):
+    """Synthetic line: BREAK, MAB, then the slots back to back. Returns (edges, t_end)."""
+    e, lvl = [], 1
+
+    def put(tt, v):
+        nonlocal lvl
+        if v != lvl:
+            e.append((tt, v))
+            lvl = v
+
+    put(t, 0)
+    t += int(brk_us * 1e6)
+    put(t, 1)
+    t += int(mab_us * 1e6)
+    for v in slots:
+        data = [(v >> (7 - k)) & 1 for k in range(8)] if msb_first else [(v >> k) & 1 for k in range(8)]
+        for k, b in enumerate([0] + data + [1] * stop):
+            put(t + int(k * bit_ps), b)
+        t += int((9 + stop) * bit_ps)
+    return e, t + 1_000_000
+
+
+def test_dmx():
+    e, t = dmx_edges([0x00, 0x01, 0xA5, 0xFF])
+    pk = dmx512.dmx_decode(e, t)
+    check(len(pk) == 1 and pk[0]["slots"] == [0x00, 0x01, 0xA5, 0xFF] and not pk[0]["errors"], "DMX good packet decoded")
+    check(abs(pk[0]["break_us"] - 100) < 0.01 and abs(pk[0]["mab_us"] - 16) < 0.01, "DMX break and MAB measured")
+    # LSB first: an MSB-first sender's 0x01 must not decode as 0x01 (and 0x80 is what it decodes to)
+    e, t = dmx_edges([0x00, 0x01], msb_first=True)
+    check(dmx512.dmx_decode(e, t)[0]["slots"] == [0x00, 0x80], "DMX data is LSB first (MSB-first input differs)")
+    # one stop bit instead of two: the next start bit falls into the second stop bit
+    e, t = dmx_edges([0x00, 0x55, 0x55], stop=1)
+    pk = dmx512.dmx_decode(e, t)
+    check(any(p["errors"] for p in pk), "DMX one stop bit is rejected")
+    # an 80 us low is not a BREAK (receivers need 88 us)
+    e, t = dmx_edges([0x00, 0x55], brk_us=80)
+    pk = dmx512.dmx_decode(e, t)
+    check(not any(p["break_us"] for p in pk) and any(p["errors"] for p in pk), "DMX 80 us break is not a break")
+    # transmitter limits: 90 us is a break to a receiver but too short to send, 8 us MAB likewise, bit time +-2 %
+    for kw, msg in ((dict(brk_us=90), "break 90 us"), (dict(mab_us=8), "MAB 8 us")):
+        e, t = dmx_edges([0x00, 0x55], **kw)
+        check(dmx512.check_packet_timing(dmx512.dmx_decode(e, t)), "DMX transmitter limit: " + msg)
+    e, t = dmx_edges([0x00, 0x55], bit_ps=4_100_000)
+    check(any(p["errors"] for p in dmx512.dmx_decode(e, t)), "DMX bit time 4.1 us is out of tolerance")
+    e, t = dmx_edges([0x00, 0x55], bit_ps=4_060_000)
+    check(not dmx512.check_packet_timing(dmx512.dmx_decode(e, t)), "DMX bit time 4.06 us is inside the 2 % tolerance")
+    # break to break below 1204 us
+    e1, t1 = dmx_edges([0x00, 0x55], t=1_000_000)
+    e2, t2 = dmx_edges([0x00, 0x55], t=t1 + 100_000_000 - 1_000_000)
+    pk = dmx512.dmx_decode(e1 + e2, t2)
+    check(len(pk) == 2 and any("break to break" in x for x in dmx512.check_packet_timing(pk)), "DMX break-to-break minimum")
+
+
 if __name__ == "__main__":
-    for fn in (test_uart, test_can, test_spi, test_i2c, test_jtag, test_swd, test_ps2_1w_ws):
+    for fn in (test_dmx, test_uart, test_can, test_spi, test_i2c, test_jtag, test_swd, test_ps2_1w_ws):
         fn()
         print("PASS", fn.__name__)
     print("selftest_serial: all %d checks passed" % _n)
