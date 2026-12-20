@@ -25,6 +25,7 @@ except Exception:  # pure self-test without cocotb
 BIT_PS = 4_000_000            # 250 kbaud
 BREAK_RX_MIN_US = 88          # receivers must accept this much
 BREAK_TX_MIN_US = 92          # transmitters must send at least this
+MAB_RX_MIN_US = 8             # receivers must accept this much
 MAB_TX_MIN_US = 12
 PACKET_MIN_US = 1204          # break start to the next break start
 MARK_MAX_US = 1_000_000       # between slots
@@ -65,6 +66,8 @@ def dmx_decode(edges, t_end, init=1):
             packets.append(cur)
             if i + 1 < len(runs) and runs[i + 1][0] == 1:
                 cur["mab_us"] = (runs[i + 1][2] - runs[i + 1][1]) / 1e6
+                if cur["mab_us"] < MAB_RX_MIN_US:
+                    cur["errors"].append(f"MAB {cur['mab_us']:.2f} us below the receiver minimum {MAB_RX_MIN_US}")
                 i += 2
             else:
                 i += 1

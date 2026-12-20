@@ -442,9 +442,31 @@ def test_dmx():
     check(any(p["errors"] for p in dmx512.dmx_decode(e, t)), "DMX bit time 4.1 us is out of tolerance")
     e, t = dmx_edges([0x00, 0x55], bit_ps=4_060_000)
     check(not dmx512.check_packet_timing(dmx512.dmx_decode(e, t)), "DMX bit time 4.06 us is inside the 2 % tolerance")
+    # boundary pairs, each limit from E1.11-2008 (R2018) tables 6 and 7 (see test/models/dmx512.py)
+    def rx_ok(**kw):                      # decoded as a clean packet by a receiver (table 7)
+        e, t = dmx_edges([0x00, 0x55], **kw)
+        pk = dmx512.dmx_decode(e, t)
+        return len(pk) == 1 and pk[0]["slots"] == [0x00, 0x55] and not pk[0]["errors"]
+
+    def tx_ok(**kw):                      # also within the transmitter limits (table 6)
+        e, t = dmx_edges([0x00, 0x55], **kw)
+        return rx_ok(**kw) and not dmx512.check_packet_timing(dmx512.dmx_decode(e, t))
+
+    check(rx_ok(brk_us=88) and not rx_ok(brk_us=87.9), "DMX receiver break minimum 88 us (87.9 is no break)")
+    check(tx_ok(brk_us=92) and not tx_ok(brk_us=91.9), "DMX transmitter break minimum 92 us")
+    check(rx_ok(mab_us=8) and not rx_ok(mab_us=7.9), "DMX receiver MAB minimum 8 us")
+    check(tx_ok(mab_us=12) and not tx_ok(mab_us=11.9), "DMX transmitter MAB minimum 12 us")
+    check(tx_ok(bit_ps=4_080_000) and not tx_ok(bit_ps=4_081_000), "DMX bit time maximum 4.08 us")
+    check(tx_ok(bit_ps=3_920_000) and not tx_ok(bit_ps=3_919_000), "DMX bit time minimum 3.92 us")
+    # break to break (table 6 designator 13: >= 1204 us): the second break starts 1204 / 1203.9 us after the first
+    for gap_us, ok in ((1204, True), (1203.9, False)):
+        e1, t1 = dmx_edges([0x00, 0x55], t=1_000_000)
+        e2, t2 = dmx_edges([0x00, 0x55], t=1_000_000 + int(gap_us * 1e6))
+        pk = dmx512.dmx_decode(e1 + e2, t2)
+        check(len(pk) == 2 and (not dmx512.check_packet_timing(pk)) == ok, "DMX break-to-break %s us" % gap_us)
     # break to break below 1204 us
     e1, t1 = dmx_edges([0x00, 0x55], t=1_000_000)
-    e2, t2 = dmx_edges([0x00, 0x55], t=t1 + 100_000_000 - 1_000_000)
+    e2, t2 = dmx_edges([0x00, 0x55], t=t1 + 99_000_000)   # second break about 304 us after the first
     pk = dmx512.dmx_decode(e1 + e2, t2)
     check(len(pk) == 2 and any("break to break" in x for x in dmx512.check_packet_timing(pk)), "DMX break-to-break minimum")
 

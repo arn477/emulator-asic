@@ -16,6 +16,7 @@ from models.dmx512 import DmxReceiver, check_packet_timing, BIT_PS
 
 LANE = 0
 PIN = "uo2"
+CYCLE_GRID_PS = 240 * harness.CLK_PS   # 240 cycles of the simulated 60 MHz clock (CLK_PS = 16666 ps, so 3.99984 us, not 4 us)
 SLOT_US = 44                      # 11 bits at 4 us
 BREAK_MAB_US = 116                # BREAK_US 100 + MAB_US 16 (firmware defaults)
 
@@ -68,13 +69,13 @@ async def test_dmx_packets(dut):
                   pk[0]["break_us"], pk[0]["mab_us"], [round(g, 1) for g in gaps])
     assert all(abs(p["break_us"] - 100) < 0.1 and abs(p["mab_us"] - 16) < 0.1 for p in pk)
     # The firmware's bit time is exactly 240 cycles; the model only enforces the standard's 2 %, so pin the exact
-    # grid here: every edge from the first BREAK edge to the end of the start code lies within 50 ns of a multiple of 4 us.
+    # grid here: every edge from the first BREAK edge to the end of the start code lies within 50 ns of a multiple of 240 clock cycles.
     t0 = pk[0]["start_ps"]
     window = [t for t, _ in rx.edges if t0 <= t < t0 + (29 + 10.5) * BIT_PS]
     assert len(window) == 4, window                      # break fall and rise, start code fall and rise
     for t in window:
-        off = (t - t0) % BIT_PS
-        assert min(off, BIT_PS - off) < 50_000, f"edge {off / 1000:.1f} ns off the 240-cycle grid"
+        off = (t - t0) % CYCLE_GRID_PS
+        assert min(off, CYCLE_GRID_PS - off) < 50_000, f"edge {off / 1000:.1f} ns off the 240-cycle grid"
     await c.check_no_late()
 
 
@@ -90,6 +91,13 @@ async def test_dmx_long_packet(dut):
     await c.cycles(int((BREAK_MAB_US * 2 + 102 * SLOT_US + 200) * harness.CLK_PER_US))
     pk = rx.packets()
     assert pk[0]["slots"] == data and pk[1]["slots"] == [0x00, 0x11]
+    # gapless: every edge of the first packet sits on the exact 240-cycle grid (within 50 ns of a multiple of 240 cycles from its BREAK)
+    t0 = pk[0]["start_ps"]
+    edges = [t for t, _ in rx.edges if t0 <= t < pk[1]["start_ps"] - 3 * BIT_PS]
+    assert len(edges) > 100, len(edges)
+    for t in edges:
+        off = (t - t0) % CYCLE_GRID_PS
+        assert min(off, CYCLE_GRID_PS - off) < 50_000, f"edge {(t - t0) / 1000:.1f} ns after the break is {off / 1000:.1f} ns off the grid"
     assert not check_packet_timing(pk), check_packet_timing(pk)
     await c.check_no_late()
 
@@ -115,9 +123,10 @@ async def test_dmx_slow_host(dut):
     await c.check_no_late()
 
 
-def tick_build(baud):
-    """Defines of a build at `baud`; the us values are shortened so the tick counts stay inside dly/cmpi ranges, and MINPKT_US is long enough that the padding loop runs."""
-    return {"BAUD": baud, "BREAK_US": 10, "MAB_US": 1, "MINPKT_US": 20}
+def tick_build(baud, minpkt_us=20):
+    """Defines of a build at `baud`; the us values are shortened so the tick counts stay inside dly/cmpi ranges.
+    The default MINPKT_US is long enough that the padding loop runs for a 4-slot packet."""
+    return {"BAUD": baud, "BREAK_US": 10, "MAB_US": 1, "MINPKT_US": minpkt_us}
 
 
 @cocotb.test()
@@ -126,7 +135,8 @@ async def test_dmx_late_threshold(dut):
     The padding loop runs 4 instructions between two deadlines (jmp, cmpi, br, addi) and the stop-bit path 3 (br, br,
     pull), so the tick must be at least 5 cycles. The static checker accepts a 12 Mbaud build (5-cycle tick) and
     rejects 15 Mbaud (4 cycles) and 20 Mbaud (3 cycles). Run on the chip, the accepted builds and the nominal 250 kbaud
-    build leave FAULT at 0, and the rejected ones set LATE (FAULT bit 0). FAULT is checked to be 0 after load and
+    build leave FAULT at 0, and the rejected ones set LATE (FAULT bit 0), except a rejected build whose violating path
+    is never executed (the checker is pessimistic). FAULT is checked to be 0 after load and
     routing, before each run, so a stale flag cannot pass for a result."""
     sw = os.path.join(ROOT, "sw")
     import sys
@@ -139,10 +149,15 @@ async def test_dmx_late_threshold(dut):
         src = f.read()
     await c.route_out(PIN, LANE, "d0")
 
-    builds = [("250 kbaud (nominal)", {}, False), ("12 Mbaud, 5-cycle tick", tick_build(12_000_000), False),
-              ("15 Mbaud, 4-cycle tick", tick_build(15_000_000), True),
-              ("20 Mbaud, 3-cycle tick", tick_build(20_000_000), True)]
-    for name, defines, rejected in builds:
+    # (name, defines, rejected by the static checker, LATE expected at run time)
+    builds = [("250 kbaud (nominal)", {}, False, False),
+              ("12 Mbaud, 5-cycle tick", tick_build(12_000_000), False, False),
+              ("15 Mbaud, 4-cycle tick", tick_build(15_000_000), True, True),
+              ("20 Mbaud, 3-cycle tick", tick_build(20_000_000), True, True),
+              # the checker is path-based and pessimistic: with MINPKT_US=10 the 4-cycle build is rejected, but the
+              # padding loop (the violating path) is never entered, so nothing is late
+              ("15 Mbaud, 4-cycle tick, no padding", tick_build(15_000_000, 10), True, False)]
+    for name, defines, rejected, late in builds:
         prog = assemble(src, defines=defines, filename="dmx512.asm")
         bad = [t for t in prog.timing if t.kind == "violation"]
         dut._log.info("%s: static %d violation(s), worst slack %s", name, len(bad), min((t.slack for t in bad), default="n/a"))
@@ -157,4 +172,4 @@ async def test_dmx_late_threshold(dut):
         await c.cycles(int(1500 * harness.CLK_PER_US) if not defines else 6000)
         fault = await c.read1(R_FAULT)
         dut._log.info("%s: FAULT 0x%02X", name, fault)
-        assert bool(fault & 1) == rejected, f"{name}: FAULT 0x{fault:02X}, LATE must be {'set' if rejected else 'clear'}"
+        assert bool(fault & 1) == late, f"{name}: FAULT 0x{fault:02X}, LATE must be {'set' if late else 'clear'}"

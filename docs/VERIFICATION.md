@@ -78,7 +78,7 @@ the statement "no human review is claimed" above and below is no longer true.
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 39 planted RTL bugs, each must be detected |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 93 cocotb tests against independent bus models, see the table in section 5 |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 97 cocotb tests against independent bus models, see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 34 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
 | Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 116 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
@@ -224,10 +224,10 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_dmx512.py` | 4: DMX512 packets with padding to the minimum packet time, a 101-slot gapless packet, a slow host (marks between slots), and the negative test that the 15 and 20 Mbaud builds are rejected by the static checker and set `LATE` while 12 Mbaud is accepted and clean (`docs/NEW_PROTOCOL.md`) | `dmx512` | `models/dmx512.py` |
 | `test_can.py` | 23: RX at 500k, 1M and 125k with clock offsets; TX at three rates; no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
 
-(Counts are of `def test_*` functions in the files; they add up to the 93 that CI reports, with the 3 tests of `test_published.py`, section 8.)
+(Counts are of `def test_*` functions in the files; they add up to the 97 that CI reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `93 tests, 0 failed`.
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `97 tests, 0 failed`.
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -339,7 +339,7 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 ```
 . scripts/env.sh
 (cd sw && python3 -m unittest discover -s tests)   # 187 tests
-py test/run.py                                     # 93 protocol tests
+py test/run.py                                     # 97 protocol tests
 py test/run.py --blocks                            # 34 lane block tests
 py scripts/sigrok_check.py                         # needs sigrok-cli; about 130 s
 py scripts/lockstep.py --seeds 64 --cycles 8000

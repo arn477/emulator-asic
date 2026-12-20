@@ -103,10 +103,14 @@ The tag stays valid for the whole slot because automatic pull is off.
 
 ## 4. Static and dynamic timing
 
-Command (from the repo root, `. scripts/env.sh` first): `cd sw && py -m metronome.asm --timing ../fw/dmx512.asm -o /tmp/d.hex`.
+Command (from the repo root, `. scripts/env.sh` first): `cd sw && py -m metronome.asm --timing --strict ../fw/dmx512.asm -o /tmp/d.hex 2>&1`.
 Exit code 0, 38 words (the assembler wrote the hex to `/tmp/d.hex`; 12 deadline instructions (`@` or `dly.t`), and the smallest slack, 0, is at the two `sync` -> `@setp` pairs, which is exact by construction):
 
 ```
+assumption: 0x007 (line 43): pull assumed not to stall on its FIFO
+assumption: 0x013 (line 55): pull assumed not to stall on its FIFO
+assumption: 0x01A (line 63): pull assumed not to stall on its FIFO
+../fw/dmx512.asm: timing: 12 @ instruction(s) checked, 0 error(s), 0 warning(s); 3 assumption(s) listed above
 ../fw/dmx512.asm:45: addr 0x009  ok         slack 0
     path: 0x008(l44) -> 0x009(l45)
 ../fw/dmx512.asm:46: addr 0x00A  ok         slack 239
@@ -138,17 +142,22 @@ assumption: 0x01A (line 63): pull assumed not to stall on its FIFO
 
 Slack is the number of spare cycles before the tick: 238 on the data bit loop (`@out`, `br`: 2 cycles of 240). The three
 assumptions are the three `pull`s: the first one is allowed to stall (before the `sync`, nothing is anchored), the other two
-are guarded by `br !txne` / `wait txne`. The assembler cannot see that guard, it just lists them; the reasoning is the one above.
+are guarded by `br !txne` / `wait txne`. The checker (ASM.md, "Assumptions") does not recognise those guards, so it still lists all three; the
+list does not fail `--strict`. The summary line says `0 error(s), 0 warning(s)`, which is what `Chip.load_asm` requires of every firmware file.
 
 **A deliberately too-tight variant.** A bit rate of 20 Mbaud is a 3-cycle tick. The break, MAB and minimum packet are given in us
 and become tick counts, so those are shortened to keep the counts within `dly`'s 255 and `cmpi`'s range (and `MINPKT_US` is long enough that
 the padding loop is entered when the build is run below):
-`py -m metronome.asm --timing -D BAUD=20000000 -D BREAK_US=10 -D MAB_US=1 -D MINPKT_US=20 ../fw/dmx512.asm`. Exit code 1, and the output is the error lines followed by the same per-`@` table as above (with `violation` on the failing rows). In full:
+`py -m metronome.asm --timing -D BAUD=20000000 -D BREAK_US=10 -D MAB_US=1 -D MINPKT_US=20 ../fw/dmx512.asm -o /tmp/t.hex 2>&1`. Exit code 1, and the output is the error lines followed by the same per-`@` table as above (with `violation` on the failing rows). In full:
 
 ```
 error: ../fw/dmx512.asm:56: timing: @ instruction at 0x014 misses its deadline by 1 cycle(s) (slack -1); path 0x010(l52) -> 0x011(l53) -> 0x012(l54) -> 0x013(l55) -> 0x014(l56)
 error: ../fw/dmx512.asm:72: timing: @ instruction at 0x022 misses its deadline by 2 cycle(s) (slack -2); path 0x022(l72) -> 0x023(l73) -> 0x01F(l69) -> 0x020(l70) -> 0x021(l71) -> 0x022(l72)
 error: ../fw/dmx512.asm:74: timing: @ instruction at 0x024 misses its deadline by 1 cycle(s) (slack -1); path 0x022(l72) -> 0x023(l73) -> 0x01F(l69) -> 0x020(l70) -> 0x024(l74)
+assumption: 0x007 (line 43): pull assumed not to stall on its FIFO
+assumption: 0x013 (line 55): pull assumed not to stall on its FIFO
+assumption: 0x01A (line 63): pull assumed not to stall on its FIFO
+../fw/dmx512.asm: timing: 12 @ instruction(s) checked, 3 error(s), 0 warning(s): timing not proven for 0x014, 0x022, 0x024; 3 assumption(s) listed above
 ../fw/dmx512.asm:45: addr 0x009  ok         slack 0
     path: 0x008(l44) -> 0x009(l45)
 ../fw/dmx512.asm:46: addr 0x00A  ok         slack 2
@@ -185,11 +194,11 @@ and a tick of 4 cycles (15 Mbaud) does not (same loop, slack -1); the dynamic te
 stated 3 instructions as the longest path; the 15 Mbaud run showed the padding loop's 4, and the header now says 4.
 
 **Dynamic side.** The static check is a proof about paths; `LATE` is the hardware's own record. `test_dmx_late_threshold` in
-`test/test_dmx512.py` builds the firmware at four rates (250 kbaud nominal, 12, 15 and 20 Mbaud, the last three with the shortened
-break/MAB/minimum packet above) and, for each: asserts that the static checker accepts or rejects it as expected, resets the lane,
+`test/test_dmx512.py` builds the firmware at five configurations (250 kbaud nominal; 12, 15 and 20 Mbaud with the shortened
+break/MAB/minimum packet above; and 15 Mbaud with `MINPKT_US=10`) and, for each: asserts that the static checker accepts or rejects it as expected, resets the lane,
 loads the words with `Chip.load` (`Chip.load_asm` would refuse a rejected build), asserts `FAULT == 0` before the run, queues a 4-byte
-packet, runs, and reads `FAULT` (0x04) over SPI. Bit 0 is lane 0's `LATE`. The two builds the checker accepts must leave it clear, the two it
-rejects must set it. Command: `py test/run.py test_dmx512 -k late_threshold`; the log lines of the run:
+packet, runs, and reads `FAULT` (0x04) over SPI. Bit 0 is lane 0's `LATE`. The two builds the checker accepts must leave it clear; of the three it
+rejects, two must set it and the last must not (below). Command: `py test/run.py test_dmx512 -k late_threshold`; the log lines of the run:
 
 ```
 250 kbaud (nominal): static 0 violation(s), worst slack n/a
@@ -200,10 +209,15 @@ rejects must set it. Command: `py test/run.py test_dmx512 -k late_threshold`; th
 15 Mbaud, 4-cycle tick: FAULT 0x01
 20 Mbaud, 3-cycle tick: static 3 violation(s), worst slack -2
 20 Mbaud, 3-cycle tick: FAULT 0x01
+15 Mbaud, 4-cycle tick, no padding: static 1 violation(s), worst slack -1
+15 Mbaud, 4-cycle tick, no padding: FAULT 0x00
 ```
 
-So the static slack and the hardware flag agree at the threshold: the 5-cycle tick is clean, the 4-cycle tick sets `LATE`. The static
-check cannot see FIFO stalls; `LATE` covers the case where that assumption is wrong at run time.
+So the static slack and the hardware flag agree at the threshold when the violating path runs: the 5-cycle tick is clean, the 4-cycle tick sets `LATE`.
+The checker is path-based and pessimistic, though: it reports a violation if a path *can* be too long, not if it is taken. The last build, 15 Mbaud
+with `MINPKT_US=10`, is rejected for the padding loop (slack -1), but its minimum packet time is already met by the break and MAB, so the loop is
+never entered and `LATE` stays clear. Static rejection does not imply a run-time fault. The static check also cannot see FIFO stalls;
+`LATE` covers the case where that assumption is wrong at run time.
 
 ## 5. Model, tests, sigrok
 
@@ -213,12 +227,16 @@ reduces the recorded edges to runs, takes a low run of >= 88 us as a BREAK, meas
 `check_packet_timing` applies the transmitter limits: break >= 92 us, MAB >= 12 us, break-to-break >= 1204 us. `DmxReceiver` records a chip pin.
 
 `test/test_dmx512.py`, 4 tests (`py test/run.py test_dmx512`: 4 tests, 0 failed, 40 s). The model itself has simulator-free self-tests with synthetic edges
-(`test/models/selftest_serial.py`, `test_dmx`): a 1-stop-bit slot, an 80 us break, MSB-first data, a 90 us break or 8 us MAB (transmitter limits), a 4.1 us and a 4.06 us bit time, and a 100 us break-to-break are each accepted or rejected as the standard says, so the model does not depend on firmware mutations to be shown to catch errors.
+(`test/models/selftest_serial.py`, `test_dmx`) that are run in CI with the other models' self-tests, so the model does not depend on firmware
+mutations to be shown to catch errors: a 1-stop-bit slot, an 80 us break, MSB-first data, a 90 us break and an 8 us MAB against the transmitter
+limits, 4.1 and 4.06 us bit times, a break-to-break of about 304 us, and boundary pairs for each limit of tables 6 and 7 (accepted / rejected):
+receiver break 88 / 87.9 us, transmitter break 92 / 91.9 us, receiver MAB 8 / 7.9 us, transmitter MAB 12 / 11.9 us, bit time 3.92 and 4.08 us /
+3.919 and 4.081 us, break-to-break 1204 / 1203.9 us. The receiver's own break-to-break minimum (1196 us) and maximum rates are not modelled.
 
 | Test | What it checks |
 |---|---|
 | `test_dmx_packets` | four back-to-back packets (3 slots, 30, a start code 0xCC alone, 6): the data, break 100.0 us, MAB 16.0 us, the padding, and that every edge up to the end of the start code is within 50 ns of the exact 240-cycle grid (the model itself only enforces the standard's 2 %). Log: `break-to-break [1216.0, 1436.0, 1216.0] us` (the short packets are padded to 1216 us, 12 us above the minimum, because the padding is a whole number of 44 us slots) |
-| `test_dmx_long_packet` | start code + 100 slots with the host keeping the FIFO filled (gapless slots, each edge on the grid), then a second break |
+| `test_dmx_long_packet` | start code + 100 slots with the host keeping the FIFO filled (gapless slots), every edge of the packet within 50 ns of the 240-cycle grid, then a second break |
 | `test_dmx_slow_host` | the host is slower than a slot: the line stays high between slots, restarts on a new grid, the model sees no error or timing violation, `LATE` is 0. This is the "FIFO runs dry" error case |
 | `test_dmx_late_threshold` | the negative test of section 4: 12 Mbaud clean, 15 and 20 Mbaud set `LATE`, `FAULT` checked to be 0 before each run |
 
