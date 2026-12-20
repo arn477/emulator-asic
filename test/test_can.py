@@ -135,14 +135,15 @@ async def back_to_back(dut, baud, ppm=0, ndata=6, gap_bits=(-0.1, 0.55), gap_us=
     """Two frames with ndata data bytes; the second is queued while the first is on the wire, so the lane
     prefetches it in the intermission.  Always checked: data, reports, LATE == 0.  Gap (second SOF minus the end of
     the 3-bit intermission of frame 1):
-    - gap_bits (up to 6 data bytes: header + data fit the 8 FIFO entries, all queued before the intermission): the lone
-      lane starts its SOF one bit time after its `sync 1/1` in idle.  The prefetch pops at most 4 data bytes per tick
-      window (a pop never waits for the host there), so with 5 or 6 data bytes two pops run after the last tick, about
-      33 cycles = 0.55 bit at 1 Mbit/s before the fixed delay is accounted for; the delay is tuned for 0 pops, so the gap is
-      0..0.25 bit for up to 4 data bytes (the SOF is one tick grid step after `sync 1/1`; measured 0.04 at 1M, 0.23 at
-      500k) and 0.12..0.5 bit for 5..6 data bytes (measured 0.50 at 1M and 500k, 0.12 at 125k), so [-0.1, 0.55];
-    - gap_us (7 or 8 data bytes): bytes 7 and 8 reach the FIFO only after the header was popped, the SOF waits for the
-      host port to push them: measured 7.3 us at 1M, 6.0 us at 500k, so a window of 4..10 us;
+    The windows below are regression envelopes, fitted to measured values with a stated margin, not derived limits:
+    - gap_bits (up to 6 data bytes; header + data fit the 8 FIFO entries, all queued before the intermission): the lone lane
+      starts its SOF one bit time after its `sync 1/1` in idle.  The prefetch pops at most 4 data bytes per tick window, so
+      with 5 or 6 data bytes two pops run after the last tick (about 33 cycles = 0.55 bit at 1 Mbit/s, partly absorbed by
+      the fixed delay, which is tuned for 0 pops).  Measured: up to 4 data bytes 0.04 bit at 1M, 0.23 at 500k (the SOF lands on
+      the tick grid, up to 0.25 bit); 5-6 data bytes 0.50 at 1M and 500k, 0.12 at 125k.  Envelope [-0.1, 0.55]: the measured
+      maximum 0.50 plus 0.05 for the tick-grid quantisation; the 4-byte envelope [-0.1, 0.3] is 0.25 grid + 0.05;
+    - gap_us (7 or 8 data bytes): bytes 7 and 8 reach the FIFO only after the header was popped, so the SOF waits for the host
+      port to push them.  Measured 6.6 us at 1M, 4.8 us at 500k (host port latency, not firmware); envelope 4..10 us;
     - neither (push2 given): the host timing is the test's, only LATE and the data are checked.
     push2(c, frame, frame1_us) replaces the push of frame 2."""
     c, node = await setup(dut, baud, ppm)

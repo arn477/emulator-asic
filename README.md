@@ -191,7 +191,7 @@ All 93 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally
 83 protocol tests. All 22 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
 loop is bounded (`.bound`). The next-frame prefetch is split into a header part and data parts, each inside one tick interval of the
-intermission and never waiting for the host, so every `@` has non-negative slack at all supported rates.
+intermission and no pop inside a tick window waits for the host, so every `@` has non-negative slack at all supported rates. The cost: with 5 or 6 data bytes the next SOF can start up to 0.5 bit after the 3-bit intermission, and with 7 or 8 bytes it waits for the host to push them (the TX FIFO holds 8 entries); CAN only fixes a minimum intermission.
 
 Two demos use lanes together (`test_bridge.py`):
 

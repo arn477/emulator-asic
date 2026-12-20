@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from metronome.asm import AsmError, assemble  # noqa: E402
 from metronome.model import Cluster  # noqa: E402
 
-N_PROGRAMS = int(os.environ.get("TIMING_PROP_N", "400"))
+N_PROGRAMS = int(os.environ.get("TIMING_PROP_N", "1500"))
 
 
 def gen(rng, fifo=True):
@@ -110,6 +110,14 @@ def gen(rng, fifo=True):
                 else:
                     end = label()
                     out += body + ["addi %s, -1" % reg, "br z, %s" % end, ".bound %d" % (cnt - 1), "jmp %s" % lab, "%s:" % end]
+            elif r < 0.185 and depth == 0 and not in_fn:
+                # a wait.t loop: every pass may take more than a period, the loop exits through djnz to an `@` (or
+                # through the timeout branch to a `sync`)
+                lab, y = label(), label()
+                out += ["ldi r6, %d" % rng.randrange(2, 7), "%s:" % lab, "dly %d" % rng.randrange(0, P + 2)]
+                out += ["nop"] * rng.randrange(0, 3)
+                out += ["wait.t %s" % rng.choice(("p0", "!p0", "p1")), "br %s, %s" % (rng.choice(("z", "!z")), y),
+                        "djnz r6, %s" % lab, "nop", "@nop", "%s:" % y, "sync %d" % rng.randrange(1, P + 1)]
             elif r < 0.20 and depth < 2 and not in_fn:
                 a, b = label(), label()
                 out += ["lea r5, %s" % rng.choice((a, b)), ".targets %s, %s" % (a, b), "jr r5"]
@@ -180,6 +188,51 @@ class TimingSoundnessProperty(unittest.TestCase):
         # the property must not be vacuous
         self.assertGreater(accepted, N_PROGRAMS // 10, (accepted, rejected))
         self.assertGreater(rejected, 0)
+
+
+def wait_loop(P, B, C, n):
+    """A wait.t loop whose pass takes dly B + C nops + wait + br + djnz cycles; exits through djnz to an `@` or through the
+    timeout branch to a sync (the shape behind the reviewer's counterexample)."""
+    return (".period %d\nldi r0, %d\nmts period, r0\nsync 1\n@nop\nldi r6, %d\nL: dly %d\n%swait.t p1\nbr !z, Y\n"
+            "djnz r6, L\nnop\n@nop\nhalt\nY: sync 1\nhalt\n" % (P, P, n, B, "nop\n" * C))
+
+
+def wait_after_tick(P, B):
+    """`dly B` may be longer than the period: the wait then consumes a tick that is already pending."""
+    return ".period %d\nsync 1\n@setp d2=0\ndly %d\nwait.t p1\nbr !z, L1\n@nop\nL1: halt\n" % (P, B)
+
+
+class TimingSoundnessShapes(unittest.TestCase):
+    """Deterministic shapes, so that the default run catches a regression of the wait.t handling."""
+
+    def check(self, src, rejected):
+        p = assemble(src)
+        diags = p.timing_diagnostics()
+        if not diags:
+            self.assertEqual(run_model(p.words, 1500).late, 0, "checker found nothing but LATE is set\n" + src)
+        else:
+            rejected.append(src)
+
+    def test_wait_loops(self):
+        rejected, n = [], 0
+        for P in (3, 4, 5, 6, 8, 10):
+            for B in range(0, P + 3):
+                for C in range(3):
+                    for cnt in (2, 3, 6):
+                        n += 1
+                        self.check(wait_loop(P, B, C, cnt), rejected)
+        self.assertGreater(len(rejected), 0)
+        self.assertLess(len(rejected), n)           # not everything is rejected: the check is not vacuous
+        for t in ((5, 3, 0, 6), (6, 4, 0, 6), (8, 6, 0, 6)):
+            self.assertTrue(assemble(wait_loop(*t)).timing_diagnostics(), t)
+
+    def test_wait_after_the_tick(self):
+        rejected, n = [], 0
+        for P in (3, 4, 5, 8):
+            for B in range(0, P + 3):
+                n += 1
+                self.check(wait_after_tick(P, B), rejected)
+        self.assertTrue(0 < len(rejected) < n)
 
 
 if __name__ == "__main__":

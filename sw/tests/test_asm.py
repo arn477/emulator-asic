@@ -471,6 +471,17 @@ class TimingSoundness(unittest.TestCase):
         p, _ = diags(ok)
         self.assertEqual([e.kind for e in p.timing], ["ok", "ok"])
 
+    def test_wait_t_loop_accumulates_lateness(self):
+        # every pass of the loop takes more than a period (dly 3 + wait + br + djnz > 5): the lateness of the wait grows
+        # until it has lost its phase, so the `@nop` behind the loop cannot be proven
+        src = (".period 5\nldi r0, 5\nmts period, r0\nsync 1\n@nop\nldi r6, 3\nL: dly 3\nwait.t p1\nbr !z, Y\n"
+               "djnz r6, L\nnop\n@nop\nhalt\nY: sync 1\nhalt\n")
+        p, _ = diags(src)
+        self.assertTrue(p.timing_diagnostics())
+        ok = src.replace("dly 3", "dly 0")      # a pass of 3 cycles stays inside the period
+        p, _ = diags(ok)
+        self.assertEqual(p.timing_diagnostics(), [])
+
     def test_wait_t_without_anchor_leaves_next_unanchored(self):
         p, _ = diags(".period 8\nwait.t p0\nbr !z, L1\n@nop\nL1: halt\n")
         self.assertTrue(any(e.kind == "unanchored" for e in p.timing))

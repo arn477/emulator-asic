@@ -567,24 +567,32 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
         ent = {}
         expand(ent, S[s], x)
         run_anchor(s, B, ent)
-    # waits feed each other (a wait reached after another's timeout edge): iterate to a fixed point
-    for _ in range(len(waits) + 1):
-        before = (dict(wait_late), dict(wait_ub))
+    # Waits feed each other (also around a loop: every pass of a loop that takes more than a period adds to the lateness).
+    # Iterate to a fixed point.  Lateness only grows and a wait whose lateness reaches the period has lost its phase (the
+    # single pending bit saturates, ticks are skipped): what follows it is unanchored, so lateness is capped by P and the
+    # iteration terminates.
+    lost = set()
+    while True:
+        before = (dict(wait_late), dict(wait_ub), set(lost))
         for s in waits:
-            P = period_at.get(s[0], 0)
-            if P <= 0:
+            w = s[0]
+            P = period_at.get(w, 0)
+            if P <= 0 or w in lost:
+                continue
+            if wait_late.get(w, 0) >= P:
+                lost.add(w)
                 continue
             ent = {}
             expand(ent, [zsplit[s][0]], 1)    # the `br z` costs one cycle
-            if s[0] in wait_ub:
+            if w in wait_ub:
                 for T, e in ent.items():
                     if T < WAIT_KEY:
                         r = rec(T)
                         if not r["ub"]:
-                            r["ub"], r["ub_path"] = True, wait_ub[s[0]] + [T]
+                            r["ub"], r["ub_path"] = True, wait_ub[w] + [T]
                 continue
-            run_anchor(s, P - wait_late.get(s[0], 0), ent)
-        if (wait_late, wait_ub) == before:
+            run_anchor(s, P - wait_late.get(w, 0), ent)
+        if (wait_late, wait_ub, lost) == before:
             break
 
     starts = [entry]
@@ -592,7 +600,7 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
         i = get(s[0])
         if i is not None and i.kind == "wait":
             starts.extend([zsplit[s][1]] if s in zsplit else S[s])
-    un_waits = set()
+    un_waits = set(lost)
     for m in starts:
         cm = C[m]
         if cm == "leaf":

@@ -14,6 +14,11 @@
 ; Identifiers: CAN 2.0 forbids IDs whose 7 most significant bits are all recessive (0x7F0..0x7FF; for 2.0B the base ID).
 ;   This firmware does not check it: it transmits any host-supplied ID and accepts such IDs when received (controllers
 ;   differ; the standard puts the rule on the sender). Hosts must not queue them; sigrok's decoder warns about them.
+; Intermission: the next queued frame is prefetched during the 3 intermission bits, in pieces that fit between two ticks
+;   (also at 1 Mbit/s); a pop in a tick window never waits for the host.  With up to 4 data bytes the SOF follows right
+;   after the 3-bit intermission; with 5 or 6 data bytes two more pops run after the last tick and the SOF can start up to
+;   about 0.5 bit later; with 7 or 8 data bytes (the TX FIFO holds 8) it waits for the host to push the last bytes.  The
+;   intermission is a minimum in CAN, so a later SOF is legal.
 ; FIFO protocol:
 ;   TX FIFO (host -> lane), one frame: id_hi = ID[10:3], b1 = ID[2:0]<<5 | RTR<<4 | DLC, then min(DLC,8) data bytes
 ;     (none if RTR). Push the whole frame in one burst (the lane pops it at once, header + data).
@@ -380,8 +385,9 @@ t_h1:   dly.t 1
         call txdat
 t_nf:   dly.t 1
         call txdat               ; bytes 7 and 8 of a long frame (they were not in the FIFO yet): may wait for the host
-        dly (HALFP-12)           ; (after the last tick wait nothing consumes a tick before the `sync` in idle, which clears it:
-                                 ; a stall for the host above only delays the SOF and cannot set LATE; the checker stops at that sync)
+        dly (HALFP-12)           ; (a stall for the host in the pops above after the last tick wait cannot set LATE: LATE is set only
+                                 ; when an `@` instruction consumes a pending tick, and the next one is behind idle's `sync 1/1`, which
+                                 ; is not an `@` instruction: it just restarts the tick grid.  The stall only delays the SOF.)
         call report
         jmp idle
 j2_form: jmp err_form
@@ -497,8 +503,8 @@ th_0:   br !txne, th_r
         st r1, [r5+1]
         ldi r3, 15
         st r3, [r7+V_PFN]
-        br !txne, th_r           ; never wait for the host here: a tick may be pending
-th_2:   pop r6                   ; ID[2:0] << 5 | RTR << 4 | DLC
+th_2:   br !txne, th_r           ; never wait for the host here: a tick may be pending (also when resuming)
+        pop r6                   ; ID[2:0] << 5 | RTR << 4 | DLC
         st r6, [r5+2]            ; the OSR takes ID[2:0] from its top bits, the rest is ignored
         ldi r3, 15
         and r3, r6               ; dlc
@@ -526,6 +532,8 @@ txdat:                           ; pops up to 4 of the pending data bytes while 
         ld r3, [r7+V_PFN]
         tst r3, r3
         br z, td_ret
+        cmpi r3, 15
+        br z, td_ret             ; the header is not complete yet: no data bytes to pop
         ld r5, [r7+V_PFP]
         addi r3, -1              ; n = data bytes pending
         ldi r1, 4
