@@ -7,30 +7,16 @@ jobs:
   synth_gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      # Same pin as .devcontainer/Dockerfile and gl_smoke.yaml. The baseline depends on it: bump both together.
-      IHP_PDK_REF: b1dafc43fb0553f475d27e8550d56bda2540f64c
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Install OSS CAD Suite (Yosys)
-        run: |
-          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
-          tar -xzf /tmp/suite.tgz -C /tmp
+        uses: ./.github/actions/setup-oss-cad
       - name: Fetch the IHP standard-cell views into tools/ihp
-        run: |
-          git clone --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git /tmp/pdk
-          cd /tmp/pdk
-          git sparse-checkout init --cone
-          git sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
-          git checkout "$IHP_PDK_REF"
-          cd "$GITHUB_WORKSPACE"
-          lib=/tmp/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
-          mkdir -p tools/ihp
-          for f in "$lib"/lib/*.lib "$lib"/verilog/*.v; do ln -sf "$f" tools/ihp/; done
-          ls tools/ihp
+        uses: ./.github/actions/setup-ihp-views
       - name: Synthesis gate
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"

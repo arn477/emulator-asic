@@ -1,0 +1,26 @@
+# CI and the dev container must run the same tool versions: .devcontainer/versions.env is the single source, and this
+# fails when a workflow, the Dockerfile or scripts/harden_local.sh hardcodes something that differs from it (every
+# push and PR), or, in the online step, when it disagrees with what TinyTapeout/tt-gds-action installs or with the
+# checksums GitHub publishes for the downloads (weekly and on demand only: it depends on the network and on upstream).
+name: versions
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+jobs:
+  versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Checker tests
+        run: python3 scripts/test_check_versions.py
+      - name: No hardcoded versions
+        run: python3 scripts/check_versions.py
+      - name: Agrees with tt-gds-action and the published checksums
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_versions.py --online

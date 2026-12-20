@@ -9,15 +9,17 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/versions
+
+      # The same Icarus Verilog build as Tiny Tapeout's gl_test (pinned in .devcontainer/versions.env).
       - name: Install iverilog
-        shell: bash
-        run: sudo apt-get update && sudo apt-get install -y iverilog
+        uses: ./.github/actions/setup-iverilog
 
       # Set Python up and install cocotb
       - name: Setup python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: ${{ env.TT_PYTHON_VERSION }}
 
       - name: Install Python packages
         shell: bash

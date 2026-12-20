@@ -26,11 +26,13 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ env.PYTHON_VERSION }}
       - uses: astral-sh/setup-uv@v7
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       - name: Install Python dependencies (uv.lock)
         run: uv sync --frozen --group test --python "$(which python)"
@@ -40,10 +42,10 @@ jobs:
       - name: Install sigrok-cli (independent protocol decoders)
         if: matrix.name == 'sigrok'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends sigrok-cli
+      - name: Install Icarus Verilog 13 (the build Tiny Tapeout's gl_test uses; ahead of the suite's iverilog 14-devel on PATH)
+        uses: ./.github/actions/setup-iverilog
       - name: Install OSS CAD Suite (Icarus, Yosys, SymbiYosys, solvers)
-        run: |
-          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
-          tar -xzf /tmp/suite.tgz -C /tmp
+        uses: ./.github/actions/setup-oss-cad
       - name: ${{ matrix.name }}
         run: |
           # The suite goes last on PATH so that its bundled Python does not hide the one with cocotb.

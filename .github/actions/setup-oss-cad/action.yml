@@ -1,0 +1,15 @@
+name: setup-oss-cad
+description: Install the OSS CAD Suite pinned in .devcontainer/versions.env into /tmp/oss-cad-suite, after checking its sha256. Put /tmp/oss-cad-suite/bin LAST on PATH. Needs the repo checked out.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        . "$GITHUB_WORKSPACE/.devcontainer/versions.env"
+        d=$(echo "$OSS_CAD_DATE" | tr -d -)
+        curl -fsSL -o /tmp/suite.tgz \
+          "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/${OSS_CAD_DATE}/oss-cad-suite-linux-x64-${d}.tgz"
+        echo "$OSS_CAD_SHA256_X64  /tmp/suite.tgz" | sha256sum -c -
+        tar -xzf /tmp/suite.tgz -C /tmp
+        rm /tmp/suite.tgz
