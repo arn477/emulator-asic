@@ -277,7 +277,8 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 
 ## Use of AI tools
 
-The initial design and its integration were done with Claude (Claude Code). Claude Sonnet subagents wrote firmware, models,
+The architecture was planned by the authors, who keep refining it; Claude (Claude Code) implemented it and did the
+integration. Claude Sonnet subagents wrote firmware, models,
 tests and proofs in parallel, each working from [docs/ISA.md](docs/ISA.md). A second phase (audit, verification infrastructure, place and route,
 timing closure, FPGA CI) was done the same way in a Claude Code session directed by the authors, who chose what to act on
 and approved each pull request; see [docs/VERIFICATION.md](docs/VERIFICATION.md#second-phase-audit-implementation-and-hardening-december-2026). Because all of these are the same model family,

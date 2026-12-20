@@ -8,8 +8,9 @@ of PR #7, which has the same `src/config.json` as `main`).
 
 ## How AI tools were used
 
-- The design and its integration were done by Claude (Claude Code): the specification [ISA.md](ISA.md), the RTL in `src/`,
-  the integration of the parts, and the debugging.
+- **The architecture is the authors' own.** Arnav Chaturvedi and Surya Vasudev planned it and keep refining it.
+- Claude (Claude Code) implemented it: the written specification [ISA.md](ISA.md), the RTL in `src/`, the integration of
+  the parts, and the debugging.
 - Claude Sonnet subagents, run in parallel, wrote the firmware (`fw/`), the golden model and assembler (`sw/metronome/`),
   the cocotb tests and device models (`test/`), the formal properties (`formal/`) and the scripts.
 - **Independent authorship is the main separation mechanism.** The golden model's header says it was "written only from
@@ -46,6 +47,7 @@ Each pull request (#1 to #10) was merged only after the authors approved it.
   - firmware: the SPI controller's CS setup delay and the lane-to-lane SPI test
   - documentation updates
 - **Decisions made by the authors:**
+  - the architecture itself, which they continue to refine
   - which audit findings to act on
   - keeping 60 MHz signoff instead of relaxing to 50 MHz
   - rejecting a test-side workaround for the SPI first-byte failure in favour of fixing the firmware
