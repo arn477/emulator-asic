@@ -6,8 +6,11 @@ Metronome (`tt_um_metronome`) is a reprogrammable protocol engine for the Tiny T
 A crossbar connects any lane to any of the 19 protocol pins (5 inputs, 6 outputs, 8 bidirectional). A host loads
 programs and moves data over SPI. What a pin does is decided by the firmware in the lane, not by the hardware.
 
-Status: RTL, assembler, golden model, firmware, simulation tests and formal proofs exist, and selected tests pass on the
-synthesized gates. Place and route and silicon have **not** been done (see [Limits](#limits) and [docs/VERIFICATION.md](docs/VERIFICATION.md)).
+Status: RTL, assembler, golden model, firmware, simulation tests and formal proofs exist. Place and route passes in the
+Tiny Tapeout flow (GDS, precheck including DRC, and the gate-level test on the post-layout netlist), with timing met at
+60 MHz in all three corners (see [Limits](#limits) and [docs/DESIGN.md](docs/DESIGN.md#8-implementation-numbers)). The layout can
+be viewed in 3D at <https://arn477.github.io/emulator-asic/>. No silicon exists and nothing has been tested against a real
+device (see [docs/VERIFICATION.md](docs/VERIFICATION.md)).
 
 ## What is different from a PIO-style state machine
 
@@ -56,22 +59,27 @@ Each lane memory is two `RM_IHPSG13_1P_256x16_c2_bm_bist` SRAM macros (eight in 
 
 ## Quick start
 
-All commands run from the repository root in Git Bash.
+All commands run from the repository root in a bash shell.
 
-**What a fresh clone needs.** `tools/` is not tracked (`.gitignore`). A fresh clone has to provide:
+**What a fresh clone needs.** The easiest way is the dev container in `.devcontainer/` (VS Code "Reopen in Container", or
+any devcontainer client). It has the OSS CAD Suite (yosys with the slang plugin, SymbiYosys, bitwuzla), Icarus Verilog,
+Verilator, the IHP SG13CMOS5L cell views and the Python dependencies, and its post-create step links the cell views into
+`tools/ihp/`. CI sets up the same tools on `ubuntu-24.04` (`.github/workflows/verify.yaml`). To set up by hand instead:
 
-- Python 3.11 or newer and [uv](https://docs.astral.sh/uv/): `uv sync --frozen` creates `.venv` from `uv.lock`
-  (cocotb, pytest) and installs `metronome` (`sw/metronome`) in it, so `uv run python ...` needs no `PYTHONPATH`.
-  Without uv, `pip install -r test/requirements.txt` works too (that file is generated from `uv.lock`; regenerate
-  with `bash scripts/check_requirements.sh --write`). The assembler and golden model use only the standard library.
+- Python 3.11 or newer and [uv](https://docs.astral.sh/uv/): `uv sync --frozen --group test` creates `.venv` from `uv.lock`
+  (cocotb, pytest) and installs `metronome` (`sw/metronome`) in it. Without uv, `pip install -r test/requirements.txt`
+  works too (that file is generated from `uv.lock`; regenerate with `bash scripts/check_requirements.sh --write`). The
+  assembler and golden model use only the standard library.
 - Icarus Verilog (`iverilog`) on `PATH`, for the cocotb tests and the lockstep check.
-- For `scripts/formal.sh`, `formal/teeth.py`, `scripts/synth.sh`: the OSS CAD Suite (yosys with the slang plugin,
-  SymbiYosys, bitwuzla). `scripts/env.sh` expects it in `tools/suite/oss-cad-suite`.
+- For `scripts/formal.sh`, `formal/teeth.py`, `scripts/synth.sh`: the OSS CAD Suite. `scripts/env.sh` expects it in
+  `tools/suite/oss-cad-suite` if that directory exists (`tools/` is not tracked), else on `PATH`.
 - For `scripts/synth.sh` and gate-level runs: the IHP SG13CMOS5L liberty files and Verilog cell models in `tools/ihp/`
   (`sg13cmos5l_stdcell_<corner>.lib`, `sg13cmos5l_stdcell.v`, `sg13cmos5l_udp.v`).
-- `. scripts/env.sh` puts the tools on `PATH` and defines `py`. On Linux it runs `py` through `uv run --frozen` when uv
-  is installed, else `python3` (set `PY` to choose it, `PY_NO_UV=1` to skip uv).
-  Developed on Windows (Git Bash); the Linux path has not been run yet.
+- `. scripts/env.sh` defines `py`, which runs Python through `uv run --frozen` when uv is installed, else `python3` (set `PY`
+  to choose the interpreter, `PY_NO_UV=1` to skip uv). The commands below use `py`.
+
+The project was first developed on Windows (Git Bash); `scripts/env.sh` still has a branch for that, with the tools unpacked
+under `tools/`. The Linux path (devcontainer and CI) is the one that is exercised on every push.
 
 **Assemble a firmware file and check its timing:**
 
@@ -86,7 +94,7 @@ timing violation.
 **Unit tests of the assembler and the golden model** (Python only, a few seconds):
 
 ```
-py -m pytest -q sw/tests
+py -m pytest -q sw/tests              # or: cd sw && python3 -m unittest discover -s tests
 ```
 
 **Simulate the chip** (Icarus + cocotb, 60 MHz clock, tests talk to the chip only through its pins):
@@ -156,7 +164,7 @@ The host side (from the tests; see `test/test_uart.py` and `test/harness.py`): l
 
 Firmware is in `fw/`, written for this ISA. "Test" is the cocotb module that runs it against an independent model of
 the device at the other end of the wire (`test/models/`). "Words" is the highest program address + 1 as assembled
-with default defines (a lane has 512). Rates are the ones stated in the firmware headers or test docstrings.
+with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints the hex, one word per line). Rates are the ones stated in the firmware headers or test docstrings.
 
 | Protocol | Firmware | Lanes | Words | Test | Stated rates |
 |---|---|---|---|---|---|
@@ -170,16 +178,16 @@ with default defines (a lane has 512). Rates are the ones stated in the firmware
 | I2C target (24C02-like) | `i2c_target.asm` | 1 | 94 | `test_i2c.py` | 100 kHz, 400 kHz, 1 MHz |
 | USB 1.1 low speed HID mouse | `usb_ls_device.asm` | 1 | 503 | `test_usb.py` | 1.5 Mbit/s |
 | 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes |
-| 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 52 + 109 | `test_ethernet.py` | 10 Mbit/s, ±7 ns jitter, frames up to 796 bytes |
+| 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 63 + 109 | `test_ethernet.py` | 10 Mbit/s, ±7 ns jitter, frames up to 796 bytes |
 | JTAG | `jtag.asm` | 1 | 59 | `test_debug.py` | TCK up to 10 MHz (`HALF=3`) |
 | SWD | `swd.asm` | 1 | 208 | `test_debug.py` | 7.5 MHz (`HALF=4`) |
 | PS/2 host | `ps2_host.asm` | 1 | 111 | `test_misc.py` | |
 | 1-Wire master | `onewire.asm` | 1 | 95 | `test_misc.py` | standard speed |
 | WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
-| CAN 2.0A node | `can.asm` | 1 | 478 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header) |
+| CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header) |
 
-All 78 tests pass on the RTL (19 December 2026): 10 host port tests and 68 protocol tests. `can.asm` reports 5 "unanchored"
-timing notes; nothing reports a violation.
+All 78 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
+68 protocol tests. `can.asm` reports 5 "unanchored" timing notes; nothing reports a violation.
 
 Two demos use lanes together (`test_bridge.py`):
 
@@ -208,7 +216,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | Path | Contents |
 |---|---|
 | `sw/tests/` | Unit tests of the toolchain, plus `test_parity.py`, which checks that `isa.sv` and the RTL register decode match `isa.py` and `regs.py` |
-| `test/` | cocotb tests: `test_*.py` protocol and host tests against the independent device models in `models/`, shared `harness.py`, runner `run.py` (`--blocks`, `--gl`, `--smoke`). `Makefile`, `tb.v` and `requirements.txt` are the Tiny Tapeout contract. |
+| `test/` | cocotb tests: `test_*.py` protocol and host tests against the independent device models in `models/` (with simulator-free self-tests, `models/selftest_*.py`), shared `harness.py`, runner `run.py` (`--blocks`, `--gl`, `--smoke`). `Makefile`, `tb.v` and `requirements.txt` are the Tiny Tapeout contract. |
 | `test/blocks/` | Component tests: the lane on its own, compared with the golden model every cycle |
 | `test/lockstep/`, `scripts/lockstep.py` | Random programs run on the RTL and the golden model, compared cycle by cycle |
 | `formal/`, `scripts/formal.sh` | SymbiYosys proofs; `teeth.py` checks that the proofs catch injected bugs |
@@ -240,14 +248,16 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 
 ## Limits
 
-- **No place and route has been run locally.** The GDS, precheck and gate-level jobs exist only as the Tiny Tapeout
-  workflows in `.github/workflows/` and have not been run.
-  The floorplan in `docs/FLOORPLAN.md` is checked by arithmetic only.
-- **Timing is pre-layout.** `scripts/synth.sh` maps to the IHP cells with yosys and ABC. The slow-corner
-  (1.08 V, 125 C) result is a critical path of about 7.5 ns against a 16.6 ns clock period in `src/config.json`.
-  It has no wires and no SRAM timing. It is not a signoff number.
-- **Area.** The same synthesis reports 287920 um2 of standard cells (8 SRAM macros not counted, 2383 flip-flops).
-  The SRAM macros take 0.225 mm2 (`docs/FLOORPLAN.md`) and the die is 1.225 mm2.
+- **Post-layout results come from CI, not from a signoff-grade review.** The Tiny Tapeout `gds`, `precheck` (full DRC) and
+  `gl_test` jobs pass at `CLOCK_PERIOD` 16.6 ns (60 MHz): run 50556848746 on the head of PR #7, whose `src/config.json` is the
+  one on `main` (`gh run view 50556848746 --repo arn477/emulator-asic`). Worst setup slack is +1.896 ns in the slow corner
+  (1.08 V, 125 C), +7.48 ns typical and +10.73 ns fast. Worst hold slack is +0.10 ns (fast corner; +0.29 typical, +0.61
+  slow). Those are the flow's own STA numbers with extracted parasitics. They have not been cross-checked with another STA
+  tool, and the closure relies on tightened resizer settings (see [docs/DESIGN.md](docs/DESIGN.md#8-implementation-numbers)).
+  The `gl_test` runs the Tiny Tapeout test (`test_host`) on the post-layout netlist, not the whole protocol suite.
+- **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 51.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
+  (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
+  cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.
 - **No silicon and no real-device test.** All protocol tests run against Python models of the other end, written for
   this project. Passing them does not show interoperability with real devices.
 - **Not every instruction behaviour is proven.** The formal proofs cover the lane, the FIFO and the SPI block, under
@@ -262,13 +272,16 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   frame. Frames that arrive while the host is still reading the previous one are dropped and reported.
 - **The USB device does not resend a report whose ACK was lost**, and answers string requests with STALL.
 - **Host SPI is at most clk/8** (7.5 MHz at 60 MHz).
-- `info.yaml` has empty `author` and `discord` fields.
+- `info.yaml` has an empty `discord` field.
 
 ## Use of AI tools
 
-The design and its integration were done by Claude (Claude Code). Claude Sonnet subagents wrote firmware, models, tests
-and proofs in parallel. Details and the consequences for verification are in
-[docs/VERIFICATION.md](docs/VERIFICATION.md#how-ai-tools-were-used).
+The initial design and its integration were done with Claude (Claude Code). Claude Sonnet subagents wrote firmware, models,
+tests and proofs in parallel, each working from [docs/ISA.md](docs/ISA.md). Because all of these are the same model family,
+agreement between the RTL, the golden model, the proofs and the tests is weaker evidence than it would be with independent
+human authors; [docs/VERIFICATION.md](docs/VERIFICATION.md#how-ai-tools-were-used) describes the consequences and the
+limits. The authors' own contribution and review are described in the same place (section "Authors' contribution and
+review"), which is still to be written by them.
 
 ## License
 

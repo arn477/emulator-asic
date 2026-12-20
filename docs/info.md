@@ -18,7 +18,7 @@ The host port is SPI mode 0, MSB first, SCK at most clk/8 (7.5 MHz at 60 MHz): `
 `uo[0]` MISO, `uo[1]` IRQ.
 
 1. Read register 0x00: send the command byte, one dummy byte, then read `0x4D`.
-2. Assemble a program: `py -m metronome.asm fw/uart_tx.asm --timing -o uart_tx.hex`.
+2. Assemble a program: `python3 -m metronome.asm fw/uart_tx.asm --timing -o uart_tx.hex` (from `sw/`, or with `PYTHONPATH=sw`).
 3. Write it through `MEMLANE`, `MEMADRL`/`MEMADRH` and `MEMDATA`, route a lane output to a pin with `UOCFG` or `UIOCFG`, and
    start the lane with `RUN`.
 4. Push bytes to the lane's FIFO (`DATA` n) and watch the pin. `FAULT` bit n must stay 0: the lane met every deadline.

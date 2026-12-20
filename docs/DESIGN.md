@@ -82,8 +82,8 @@ definition, and an instruction that depends on a FIFO or shifter state stalls un
 lane costs one `FETCH` cycle.
 
 This costs something: there is no instruction register pipeline to hide memory latency, so the memory read path and the
-decode share one clock period. At 60 MHz (16.6 ns) the synthesis estimate says the logic fits with margin
-(see section 8), but that is a pre-layout number.
+decode share one clock period. At 60 MHz (16.6 ns) the post-layout static timing closes in all three corners
+(section 8). The critical paths are SRAM data out, decode and issue, SRAM address in.
 
 **Lane clock recovery (`MODE.TRACK`).** When set, a change of `in0` reloads the timer with `max(period/2, 1) - 1`, so the next
 tick falls half a period after every edge. For a receiver that samples in the middle of the bit this makes the sample
@@ -150,17 +150,40 @@ All state a host needs is behind an 8-bit register map (ISA.md section 7). The d
 
 ## 8. Implementation numbers
 
-These are from `scripts/synth.sh` (yosys + ABC on the IHP SG13CMOS5L library; output in `build/syn/`), not from place
-and route:
+**Pre-layout synthesis** (`scripts/synth.sh`: yosys + ABC on the IHP SG13CMOS5L library; recorded in
+`scripts/synth_baseline.json`, guarded by the CI job `synth_gate`):
 
-- Slow corner (1.08 V, 125 C), ABC target 9000 ps: ABC reports a critical path of 7497.68 ps in its log. This has no
-  wire load, ignores SRAM timing and is not an STA result.
-- Standard-cell area 287919.95 um2, about 40 % of it sequential. 2383 flip-flops (`dfrbpq_1`), 19302 cells in total
-  including the 8 SRAM instances (which the tool reports as unknown area).
-- SRAM macros: 8 x 236.8 x 118.78 um = 0.225 mm2. Die: 1724.16 x 710.64 um = 1.225 mm2. Cells plus macros are therefore
-  about 0.51 mm2 before routing space and utilisation margins.
+- Slow corner (1.08 V, 125 C), ABC target 9000 ps: ABC reports a logic delay of 7497.7 ps. No wire load, no SRAM timing: not an
+  STA result.
+- Standard-cell area 287920 um2 without the SRAM macros, 116740 um2 of it sequential (2383 flip-flops), 19683 cells.
 
-Place and route has not been run, so there is no post-layout area or timing yet.
+**Post-layout** (Tiny Tapeout flow, LibreLane 3.1.0rc1, `gds` run 50556848746; its `GDS_logs` artifact holds
+`runs/wokwi/final/metrics.json`). The `src/config.json` of that run is the one on `main`. Jobs `gds`, `precheck` (full DRC)
+and `gl_test` pass. Antenna violations 0, route DRC errors 0, `design__violations` 0 in the metrics.
+
+| | Slow (1.08 V, 125 C) | Typical (1.20 V, 25 C) | Fast (1.32 V, -40 C) |
+|---|---|---|---|
+| Worst setup slack at 16.6 ns | +1.896 ns | +7.475 ns | +10.729 ns |
+| Worst hold slack | +0.605 ns | +0.286 ns | +0.100 ns |
+
+- Die 1724.16 x 710.64 um = 1.225 mm2 (core 1.208 mm2), utilisation 51.3 % (fill not counted). The 8 SRAM macros are
+  225017 um2 (0.225 mm2, 18 % of the die). Instance area including fill is 1162150 um2 and fill is 542344 um2, so the placed
+  cells without fill are 619806 um2, of which 394789 um2 are standard cells (clock buffers, timing-repair buffers and
+  antenna cells included). Those two derived figures are computed here from the metrics; the flow does not report them.
+  Sequential cells: 2383 (116740 um2). Timing-repair buffers: 5152 (62620 um2).
+- Total power in the metrics: 14.2 mW (`power__total`); the flow's activity assumptions are its defaults, so treat it as
+  indicative only.
+
+**How timing was closed.** The worst setup paths run from the SRAM `A_DOUT` through decode and issue to the SRAM `A_ADDR`; the
+SRAM clock-to-output delay alone is 5.3 ns in the slow corner. Placement and global-route parasitics were about 3 ns more
+optimistic than the final extraction, so the resizer saw no setup violation, and hold repair then added delay to the same
+paths (PR #7 gives the numbers: -2.55 ns slack after routing with the default settings). The fix, in `src/config.json` only
+and with no RTL change, is `PL_RESIZER_SETUP_SLACK_MARGIN` and `GRT_RESIZER_SETUP_SLACK_MARGIN` of 4.0, `RUN_POST_GRT_RESIZER_TIMING`
+and `PL_TIMING_DRIVEN` on. The `gds` job takes longer for it (about 48 minutes against 37 in PR #7's measurement). The
+closure margin is the tool's own estimate with those margins; a design change that lengthens the SRAM-to-SRAM path will
+show up first as slow-corner setup slack, now +1.9 ns.
+
+Before that change an interim run used a 20 ns clock (PR #3) so that the power-grid fix could be checked in isolation.
 
 ## 9. Alternatives and what was given up
 
@@ -189,4 +212,7 @@ See [VERIFICATION.md](VERIFICATION.md#how-ai-tools-were-used) for the process an
 document was written first, and the RTL, the golden model, the assembler, the tests, the firmware and the formal
 properties were each written against it.
 
-TODO (repository owner): describe your own contribution to the design decisions in this document, if any.
+## Authors' contribution to the design decisions (TO BE WRITTEN BY THE AUTHORS)
+
+*Placeholder.* Arnav Chaturvedi and Surya Vasudev: state here, in your own words, which of the decisions in this document
+you made or changed, and which you reviewed and agreed with.

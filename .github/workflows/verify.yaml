@@ -13,6 +13,7 @@ jobs:
         include:
           - {name: protocols, run: "py test/run.py"}
           - {name: unit, run: "cd sw && py -m unittest discover -s tests"}
+          - {name: models, run: "py test/models/selftest_serial.py && py test/models/selftest_usb_eth.py"}
           - {name: blocks, run: "py test/run.py --blocks"}
           - {name: lockstep, run: "py scripts/lockstep.py --seeds 64 --cycles 8000"}
           - {name: mutation, run: "py scripts/mutate.py -j 4"}
