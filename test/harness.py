@@ -365,6 +365,10 @@ class Chip:
         if reset:
             await self.reset_lanes(lane)
 
+    async def zero_mem(self, lane, base, n):
+        """Writes n zero words from word address base (stops the lane first). SRAM powers up with random contents."""
+        await self.load(lane, [0] * n, base)
+
     async def read_mem(self, lane, n, base=0):
         """Reads n words of a lane's memory (stops the lane first)."""
         await self.stop(lane)

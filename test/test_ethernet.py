@@ -36,6 +36,11 @@ async def new_chip(dut):
 
 async def setup_tx(c, **defines):
     await c.load_asm(TX, "eth_tx.asm", reset=True, **defines)
+    # Host interface of eth_tx.asm: the frame buffer (words BUF+4 .. 511) starts out zero. The send loop prefetches the
+    # word after the one it is sending, so at the end of a frame it reads the word after the image; the lane cannot
+    # be written by the host while it runs, so that word has to be zero from the load (SRAM powers up random).
+    buf = defines.get("BUF", 128)
+    await c.zero_mem(TX, buf + 4, 512 - (buf + 4))
     await c.route_out("uo2", TX, "d0")
     await c.route_out("uo3", TX, "d1")
     await c.run(TX)

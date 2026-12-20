@@ -25,6 +25,14 @@
 ;              LP_PERIOD must be <= 65535 and LP_COUNT <= 65535.  Tests shorten them.
 ;   MINLEN     frames are padded with zero bytes to this many bytes before the FCS (default 60 = 64 with FCS).
 ;
+; HOST INTERFACE: LOAD
+;   Besides the program, the host loads zeros into the frame buffer, words BUF+4 .. 511, before starting the lane (the SRAM
+;   powers up with random contents and the host cannot write a running lane's memory).  The send loop prefetches the
+;   next word of the image (ld r3, [r4+1], see TIMING), so at the last word of a frame it reads the word after the image;
+;   with the buffer zeroed that word is a known 0 for every frame length (it lies in BUF+4 .. 511, or wraps to word 0, which is
+;   code, when the image fills the buffer) and neither r3 nor the OSR ever holds RAM that nothing wrote.  Words BUF..BUF+3
+;   (the preamble image) are written by the program itself.
+;
 ; FIFO PROTOCOL
 ;   Host -> lane (TX FIFO): the bytes of one frame, the last one pushed with the tag set (DATAT register / send(...,
 ;   tag_last=True)).  A frame without a tagged last byte is never sent; link pulses stop while a frame is being

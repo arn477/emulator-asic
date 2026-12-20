@@ -194,7 +194,7 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
 | I2C target (24C02-like) | `i2c_target.asm` | 1 | 94 | `test_i2c.py` | 100 kHz, 400 kHz, 1 MHz |
 | USB 1.1 low speed HID mouse | `usb_ls_device.asm` | 1 | 503 | `test_usb.py` | 1.5 Mbit/s |
-| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes (a 756-byte frame is sent and a 757-byte one dropped, `test_tx_largest_default_buffer`) |
+| 10BASE-T transmit | `eth_tx.asm` | 1 | 124 | `test_ethernet.py` | 10 Mbit/s (6 cycles per bit), frames up to 756 bytes (the host zeroes the frame buffer, words BUF+4..511, when it loads the program: `fw/eth_tx.asm`, "HOST INTERFACE: LOAD") (a 756-byte frame is sent and a 757-byte one dropped, `test_tx_largest_default_buffer`) |
 | 10BASE-T receive | `eth_rx.asm` + `eth_rx_buf.asm` | 2 (linked) | 63 + 109 | `test_ethernet.py` | 10 Mbit/s; frames received at ±7 ns edge jitter and ±100 ppm (`test_rx_jitter_margin`; larger jitter was not tried), frames up to 796 bytes (`test_rx_frames`) |
 | JTAG | `jtag.asm` | 1 | 59 | `test_debug.py` | TCK up to 10 MHz (`HALF=3`) |
 | SWD | `swd.asm` | 1 | 208 | `test_debug.py` | 7.5 MHz (`HALF=4`) |
