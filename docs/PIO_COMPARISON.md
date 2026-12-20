@@ -22,8 +22,9 @@ a sticky `LATE` flag that a static checker also covers. Checking this against th
 - **Shift registers are 8 bits wide**, shift 1, 2 or 4 bits per instruction, and push or pull at 8 bits (ISA §4, §5.3, §5.4).
   PIO's are 32 bits, shift 1 to 32, with a configurable threshold (RP2040 §3.4.4, §3.4.5, §3.5.4).
 - **`LATE == 0` is conditional.** It means "every `@` edge was on the grid" only for an integer period, with a `SYNC` before the
-  first `@`, `MODE.TRACK` off, no timer writes after the `SYNC`, and no `WAIT.T` timeout (ISA §1). The formal proof covers those
-  cases only ([VERIFICATION.md](VERIFICATION.md) §4).
+  first `@`, `MODE.TRACK` off, no timer writes after the `SYNC`, no `WAIT.T` timeout, a host that never pauses the lane (`RUN = 0`)
+  after the `SYNC`, and no FIFO stall (a non-empty TX FIFO that the firmware pulls from does not run dry, the RX FIFO is not full)
+  (ISA §1). The formal proofs cover those cases only ([VERIFICATION.md](VERIFICATION.md) §4 and §4a).
 
 ## 2. Feature table
 
@@ -114,7 +115,9 @@ Because of that, the guarantee has two layers:
 - **Formal proofs of the RTL** (`formal/*.sby`): an `@` instruction issues only on a tick and consumes exactly one
   (`lane_grid`); if `LATE` is clear every `@` was on its grid slot, and `LATE` is set for no other reason (`lane_late`), under the
   conditions in section 1 above; `lane_latek` checks the same direction for a closed-form schedule but is bounded to 24 cycles
-  ([VERIFICATION.md](VERIFICATION.md) §4).
+  ([VERIFICATION.md](VERIFICATION.md) §4). A separate per-firmware proof (`scripts/formal_late.py`, [VERIFICATION.md](VERIFICATION.md) §4a)
+  shows for the listed firmware that `LATE` is never set, under three further assumptions: the host never pauses the lane
+  (`RUN = 0`) after the `SYNC`, a non-empty TX FIFO that the firmware pulls from does not run dry, and the RX FIFO is never full.
 
 Outside those conditions `LATE` still reports a missed deadline, but `LATE == 0` is not proved to mean "on the grid", and
 timeouts and FIFO stalls are outside the static check ([VERIFICATION.md](VERIFICATION.md), "What is NOT verified").

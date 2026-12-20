@@ -18,9 +18,11 @@ Two rules define the timing:
    executes exactly on a tick of the lane's timer. If the program gets there too late,
    the hardware sets the sticky `LATE` flag. So `LATE == 0` means every `@` edge was
    on the grid, under conditions: an integer tick period (`FRAC == 0`), a `SYNC` before the first
-   `@`, `MODE.TRACK` off, no write to `PERIOD`/`FRAC`/`MODE` after the `SYNC`, and no `WAIT.T`
-   timeout (it consumes a tick without setting `LATE`). The formal proof covers exactly these
-   cases (docs/VERIFICATION.md, section 4); outside them `LATE` is still set by a missed
+   `@`, `MODE.TRACK` off, no write to `PERIOD`/`FRAC`/`MODE` after the `SYNC`, no `WAIT.T`
+   timeout (it consumes a tick without setting `LATE`), the host never pauses the lane (`RUN = 0`)
+   after the `SYNC`, and no FIFO stall (a non-empty TX FIFO that the firmware pulls from does not
+   run dry, the RX FIFO is not full). The formal proofs cover exactly these
+   cases (docs/VERIFICATION.md, section 4 and 4a); outside them `LATE` is still set by a missed
    deadline, but `LATE == 0` is not proved to mean "on the grid".
 
 All arithmetic is unsigned and wraps. "mod 512" applies to all memory addresses.

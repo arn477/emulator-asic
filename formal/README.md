@@ -12,6 +12,7 @@ and read internal signals through hierarchical references (`dut.pend`, `dut.r[i]
 | `fifo_props.sv`, `fifo.sby` | `sync_fifo` |
 | `spi_props.sv`, `spi.sby` | `host_spi` |
 | `teeth.py` | mutation check: breaks a copy of the RTL under `build/formal_teeth/`, requires a failure |
+| `late/` | per-firmware LATE proof: `late_fw.sv` (harness around the real lane with one firmware image as ROM), `firmware.toml` (table), driven by `scripts/formal_late.py`; see docs/VERIFICATION.md 4a |
 
 ## Memory abstraction and environment
 

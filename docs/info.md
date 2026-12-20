@@ -10,7 +10,9 @@ Every instruction takes one cycle, taken branches included (loads, stores and ex
 instruction prefixed with `@` executes on a tick of the lane's timer. If the program gets there too late, the
 hardware sets a sticky `LATE` flag that the host can read. `LATE == 0` means every `@` was on the grid only under
 conditions: an integer tick period, a `SYNC` before the first `@`, `MODE.TRACK` off, no write to `PERIOD`/`FRAC`/`MODE`
-after the `SYNC`, no `WAIT.T` timeout (see `docs/VERIFICATION.md`, section 4, assumptions 4 to 6). The assembler checks
+after the `SYNC`, no `WAIT.T` timeout, the host never pauses the lane (`RUN = 0`) after the `SYNC`, and no FIFO stall (a non-empty
+TX FIFO that the firmware pulls from does not run dry, the RX FIFO is not full) (see `docs/VERIFICATION.md`, section 4, assumptions 4 to 6,
+and section 4a). The assembler checks
 the same deadlines before the program runs.
 
 Programs for UART, SPI, QSPI, I2C, low-speed USB, 10BASE-T, CAN, JTAG, SWD, PS/2, 1-Wire and WS2812 are in `fw/`.

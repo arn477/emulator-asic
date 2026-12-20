@@ -1,0 +1,231 @@
+# Per-firmware formal LATE proof table, read by scripts/formal_late.py (docs/VERIFICATION.md, "Per-firmware LATE proof").
+#
+# Every fw/*.asm must appear here exactly once, as `proved` or `excluded` (the driver fails on a stale table).
+#   defines   assembler -D overrides of the proved image (default: the file as committed)
+#   assume    harness assumptions (late_fw.sv): RUN1 host never pauses the lane, FIFOA a non-empty TX FIFO is not
+#             run dry, NOFULL the RX FIFO is never full. Default is all three; a firmware lists a subset only if
+#             it still proves with fewer.
+#   reach     non-vacuity runs, all must FAIL (the n-th @ instruction issues): a proof cannot be vacuous in the
+#             sense that no @ is reachable under the assumptions. `unreachable = true` is for a firmware without
+#             any @ instruction: there the run must PASS (no @ can issue), which is the structural reason LATE
+#             stays clear.
+#   teeth     variants that must FAIL: `force = true` builds the static checker rejects (the driver checks the
+#             assembler rejects them without --force), or a dropped assumption.
+#   timeout, attempts   per run wall-clock cap in seconds, and how often a run that hit the cap is started afresh
+#             (PDR restarts on wall-clock timers: the time of one proof varies by 10x between runs; a PASS or FAIL
+#             is final at once, only a timeout is retried).
+[defaults]
+assume = ["RUN1", "FIFOA", "NOFULL"]
+timeout = 900
+reach_timeout = 600
+teeth_timeout = 600
+attempts = 2
+
+[[firmware]]
+name = "bridge_spi_tx"
+expect = "proved"
+timeout = 400
+attempts = 4
+assume = ["RUN1", "NOFULL"]
+reach = [
+  { n = 3 },
+]
+teeth = [
+  { name = "no_run1", assume = ["NOFULL"] },
+  { name = "sck30M", defines = ["SCK_HZ=30000000"], force = true },
+]
+
+[[firmware]]
+name = "bridge_uart_rx"
+expect = "proved"
+assume = ["RUN1", "NOFULL"]
+reach = [
+  { name = "fast3", n = 3, defines = ["BAUD=12000000"] },
+]
+teeth = [
+  { name = "baud30M", defines = ["BAUD=30000000"], force = true },
+]
+
+[[firmware]]
+name = "dmx512"
+expect = "proved"
+assume = ["RUN1", "FIFOA"]
+reach = [
+  { n = 1 },
+  { name = "fast3", n = 3, defines = ["CLK=1250000"] },
+]
+teeth = [
+  { name = "no_run1", assume = ["FIFOA"] },
+  { name = "no_fifoa", assume = ["RUN1"] },
+  { name = "clk1M", defines = ["CLK=1000000"], force = true, timeout = 900 },
+]
+
+[[firmware]]
+name = "eth_rx"
+expect = "proved"
+assume = []
+reach = [
+  { n = 1, unreachable = true },
+]
+
+[[firmware]]
+name = "eth_rx_buf"
+expect = "proved"
+assume = []
+reach = [
+  { n = 1, unreachable = true },
+]
+
+[[firmware]]
+name = "i2c_target"
+expect = "proved"
+assume = []
+reach = [
+  { n = 1, unreachable = true },
+]
+
+[[firmware]]
+name = "jtag"
+expect = "proved"
+assume = ["RUN1", "NOFULL"]
+reach = [
+  { n = 3 },
+]
+teeth = [
+  { name = "no_run1", assume = ["NOFULL"] },
+  { name = "no_nofull", assume = ["RUN1"] },
+  { name = "half1", defines = ["HALF=1"], force = true },
+]
+
+[[firmware]]
+name = "ps2_host"
+expect = "proved"
+assume = ["RUN1"]
+reach = [
+  { n = 3 },
+]
+teeth = [
+  { name = "no_run1", assume = [] },
+]
+
+[[firmware]]
+name = "spi_ctrl"
+expect = "proved"
+assume = ["RUN1", "FIFOA"]
+reach = [
+  { n = 3 },
+]
+teeth = [
+  { name = "no_run1", assume = ["FIFOA"] },
+  { name = "sck30M", defines = ["SCK_HZ=30000000"], force = true },
+]
+
+[[firmware]]
+name = "spi_target"
+expect = "proved"
+assume = []
+reach = [
+  { n = 1, unreachable = true },
+]
+
+[[firmware]]
+name = "trigger_match"
+expect = "proved"
+assume = ["RUN1"]
+reach = [
+  { name = "fast3", n = 3, defines = ["BAUD=12000000"] },
+]
+teeth = [
+  { name = "baud20M", defines = ["BAUD=20000000"], force = true },
+]
+
+[[firmware]]
+name = "trigger_pulse"
+expect = "proved"
+assume = []
+reach = [
+  { n = 1, unreachable = true },
+]
+
+[[firmware]]
+name = "uart_autobaud"
+expect = "proved"
+assume = ["RUN1", "NOFULL"]
+reach = [
+  { name = "fast3", n = 3, defines = ["PMIN=2"] },
+]
+teeth = [
+  { name = "pmin1", defines = ["PMIN=1"], force = true },
+]
+
+[[firmware]]
+name = "uart_rx"
+expect = "proved"
+assume = ["RUN1"]
+reach = [
+  { name = "fast3", n = 3, defines = ["BAUD=12000000"] },
+]
+teeth = [
+  { name = "baud60M", defines = ["BAUD=60000000"], force = true },
+]
+
+[[firmware]]
+name = "uart_tx"
+expect = "proved"
+assume = ["RUN1", "FIFOA"]
+reach = [
+  { n = 1 },
+  { name = "fast3", n = 3, defines = ["BAUD=12000000"] },
+]
+teeth = [
+  { name = "baud20M", defines = ["BAUD=20000000"], force = true },
+  { name = "no_run1", assume = ["FIFOA"] },
+  { name = "no_fifoa", defines = ["BAUD=12000000"], assume = ["RUN1"] },
+]
+
+[[firmware]]
+name = "ws2812"
+expect = "proved"
+assume = ["RUN1"]
+reach = [
+  { n = 3 },
+]
+teeth = [
+  { name = "no_run1", assume = [] },
+  { name = "tick1", defines = ["TICK=1"], force = true },
+]
+
+[[firmware]]
+name = "can"
+expect = "excluded"
+reason = "unbounded PDR did not finish within 900 s"
+
+[[firmware]]
+name = "eth_tx"
+expect = "excluded"
+reason = "unbounded PDR did not finish within 900 s"
+
+[[firmware]]
+name = "onewire"
+expect = "excluded"
+reason = "unbounded PDR did not finish within 900 s"
+
+[[firmware]]
+name = "qspi_read"
+expect = "excluded"
+reason = "unbounded PDR did not finish within 900 s"
+
+[[firmware]]
+name = "swd"
+expect = "excluded"
+reason = "unbounded PDR did not finish within 900 s"
+
+[[firmware]]
+name = "usb_ls_device"
+expect = "excluded"
+reason = "unbounded PDR did not finish within 900 s"
+
+[[firmware]]
+name = "i2c_ctrl"
+expect = "excluded"
+reason = "PDR converges only by luck: proved in 4 runs (657 s, 60 s, 96 s, 703 s), no result in 600 to 2400 s in more than 10 others, so it cannot gate CI"

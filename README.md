@@ -25,7 +25,7 @@ idea and changes these things.
 | Feature | How it works here |
 |---|---|
 | Deadlines in the ISA | Any instruction can carry an `@` prefix (the `S` bit). An `@` instruction issues only on a tick of the lane's timer. If the program arrives after the tick, the instruction still issues, one tick late, and the sticky `LATE` flag is set. The host reads `LATE` from `FAULT` (0x04). |
-| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. Indirect jumps need `.targets`, stall-capable `@out`/`@in` are flagged, and every assumption is listed. A firmware that assembles without a violation or warning, runs with `LATE == 0`, and has no FIFO stalls, is on its grid, under the conditions of the `LATE == 0` guarantee (integer tick period, `SYNC` before the first `@`, `MODE.TRACK` off, no `PERIOD`/`FRAC`/`MODE` write after the `SYNC`, no `WAIT.T` timeout: see Limits below). |
+| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. Indirect jumps need `.targets`, stall-capable `@out`/`@in` are flagged, and every assumption is listed. A firmware that assembles without a violation or warning, runs with `LATE == 0`, and has no FIFO stalls, is on its grid, under the conditions of the `LATE == 0` guarantee (integer tick period, `SYNC` before the first `@`, `MODE.TRACK` off, no `PERIOD`/`FRAC`/`MODE` write after the `SYNC`, no `WAIT.T` timeout, the host never pauses the lane (`RUN = 0`) after the `SYNC`, and no FIFO stall: see Limits below). |
 | Every instruction is one cycle | Instructions execute straight from the SRAM output, and the next fetch happens in the issue cycle, so taken branches cost nothing. Exceptions: `LD`/`ST` take two cycles, `DLY n` takes `max(n,1)` cycles, and instructions that wait (`WAIT`, `PULL`, `POP`, `PUSH`, `PSH`, `OUT`/`IN` on an empty/full shifter or FIFO) stall until their condition holds. The first instruction after a lane starts is preceded by one `FETCH` cycle. |
 | Fractional timer | Tick period is a 16-bit cycle count plus an 8-bit fraction (1/256 cycle). A UART at 115200 baud from a 60 MHz clock is `PERIOD=520, FRAC=213` and the long-term bit time is exact. |
 | Clock recovery | With `MODE.TRACK` the timer is re-centred (half a period) on every edge of `in0`. This is a one-bit clock recovery loop in hardware. Used by the UART, USB, CAN and Ethernet receivers. |
@@ -295,6 +295,9 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   stated assumptions. The top-level wiring (`metronome_core.sv`) is covered by simulation only.
 - **The `LATE == 0` guarantee has conditions.** The formal proof of it assumes an integer tick period, a `SYNC` before the
   first `@`, `MODE.TRACK` off, no write to `PERIOD`/`FRAC`/`MODE` after the `SYNC`, and a host that never clears `LATE`.
+  The per-firmware proof (`scripts/formal_late.py`) adds three more, all explicit assumptions of that proof: the host never
+  pauses the lane (`RUN = 0`) after the `SYNC` (a pause makes the lane re-fetch on resume, which the static slack does not
+  include), a non-empty TX FIFO that the firmware pulls from never runs dry, and the RX FIFO is never full.
   See [docs/VERIFICATION.md](docs/VERIFICATION.md). `WAIT.T` timeouts consume a tick without setting `LATE` by design.
 - **FIFO stalls are not covered by the static check.** The assembler assumes `pull`, `pop`, `push` and `psh` do not stall,
   and lists those as assumptions.

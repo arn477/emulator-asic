@@ -1,0 +1,49 @@
+# Per-firmware formal LATE proof (scripts/formal_late.py, formal/late/firmware.toml): for every firmware in the table, an
+# unbounded PDR proof on the real lane RTL that LATE is never set and the code is never written, plus its teeth (builds the
+# static checker rejects, and dropped assumptions, must FAIL) and its non-vacuity runs (an @ instruction must be reachable).
+# Fails when a proved entry does not prove, a teeth or reach run does not behave, or the table disagrees with fw/.
+# PDR's run time varies a lot between runs of the same input, so a run that times out is retried (table: attempts).
+name: formal_late
+on:
+  push:
+    paths:
+      - "src/lane*.sv"
+      - "src/isa.sv"
+      - "info.yaml"
+      - "fw/**"
+      - "sw/metronome/**"
+      - "formal/late/**"
+      - "scripts/formal_late.py"
+      - "scripts/test_formal_late.py"
+      - "scripts/filelist.py"
+      - ".github/workflows/formal_late.yaml"
+      - ".github/actions/setup-oss-cad/**"
+      - ".devcontainer/versions.env"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 0"
+jobs:
+  formal_late:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install OSS CAD Suite (Yosys with slang, SymbiYosys, solvers)
+        uses: ./.github/actions/setup-oss-cad
+      - name: The table checks of the driver (stale entries are caught)
+        run: python3 scripts/test_formal_late.py
+      - name: Per-firmware LATE proofs
+        run: |
+          export PATH="$PATH:/tmp/oss-cad-suite/bin"
+          python3 scripts/formal_late.py -j "$(nproc)"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-formal-late
+          path: |
+            build/formal_late/*/sby.log
+            build/formal_late/*/asm.log
