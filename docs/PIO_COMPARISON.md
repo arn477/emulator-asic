@@ -1,6 +1,6 @@
 # A Metronome lane compared with an RP2040/RP2350 PIO state machine
 
-The competition brief names the PIO state machines on the RP2040 as inspiration. This page says what a Metronome lane
+The competition brief says: "For inspiration, look at the PIO state machines on the RP2040 or the PRU cores on TI's Sitara parts, and consider what you'd do differently." This page covers the PIO half of that sentence (the PRU cores are not compared). This page says what a Metronome lane
 takes from PIO, what it adds, and what PIO can do that a lane cannot. Every PIO statement cites the datasheet section; every
 lane statement cites [ISA.md](ISA.md), [DESIGN.md](DESIGN.md) or the RTL. Where the two sources differ, ISA.md is normative.
 Nothing here was measured on a PIO device: the PIO side is the datasheets only.
