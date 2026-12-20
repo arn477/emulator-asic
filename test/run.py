@@ -2,7 +2,7 @@
 """Cross-platform cocotb runner (no make needed).
 
     python test/run.py [module ...] [-k testcase_regex] [--gl netlist.v] [-j N] [--waves]
-    python test/run.py --smoke [--gl netlist.v]      short fixed list (SMOKE below), RTL or gate level
+    python test/run.py --smoke [--gl netlist.v]      the gate-level list (gl_tests.txt), RTL or gate level
     python test/run.py --blocks [block ...]          block (component) testbenches, see test/blocks/run_blocks.py
 
 Builds once (sim_build/rtl or sim_build/gl), then runs each module in its own copy of the build directory
@@ -25,6 +25,8 @@ ROOT = os.path.dirname(HERE)
 SRC = os.path.join(ROOT, "src")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from filelist import rtl_sources  # noqa: E402  (info.yaml is the single source of truth)
+sys.path.insert(0, HERE)
+from gl_support import check as check_gl_list, gl_tests, iverilog_major, module_filter, shim_cells  # noqa: E402  (gl_tests.txt is the single gate-level list)
 SRAM_MODEL = [os.path.join(HERE, "sram_model", f) for f in
               ("RM_IHPSG13_1P_256x16_c2_bm_bist.v", "RM_IHPSG13_1P_core_behavioral_bm_bist.v")]
 PDK_CELLS = [os.path.join(ROOT, "tools", "ihp", f) for f in ("sg13cmos5l_udp.v", "sg13cmos5l_stdcell.v")]
@@ -32,38 +34,9 @@ SHIM_CELLS = os.path.join(HERE, "sim_build", "gl", "sg13cmos5l_stdcell_shim.v")
 
 
 def shimmed_cells():
-    """Icarus does not drive the `delayed_<pin>` nets that $setuphold creates in the IHP cell models, so every
-    flip-flop reads X. Writes (once) a copy of the model where those nets are plain wires from the pin
-    (zero-delay, which is what a functional simulation wants) and returns its path."""
-    import re
-    src = PDK_CELLS[1]
-    if os.path.exists(SHIM_CELLS) and os.path.getmtime(SHIM_CELLS) >= os.path.getmtime(src):
-        return SHIM_CELLS
-
-    def add_assigns(m):
-        names = [n.strip() for n in m.group(1).split(",")]
-        return m.group(0) + " " + " ".join(f"assign {n} = {n[len('delayed_'):]};" for n in names)
-
-    with open(src, encoding="utf-8") as f:
-        text = f.read()
-    text = re.sub(r"wire\s+((?:delayed_\w+\s*,\s*)*delayed_\w+)\s*;", add_assigns, text)
-    os.makedirs(os.path.dirname(SHIM_CELLS), exist_ok=True)
-    tmp = f"{SHIM_CELLS}.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, SHIM_CELLS)
-    return SHIM_CELLS
-
-
-# Short smoke list: fast, distinct tests of the host interface and each protocol family. One place, used by
-# `--smoke` (gate-level smoke in .github/workflows/gl_smoke.yaml). module -> test case names.
-SMOKE = {
-    "test_host": ["test_id_version", "test_pin_routing_inputs"],
-    "test_uart": ["test_tx_115200"],
-    "test_spi": ["test_flash_jedec_read"],
-    "test_i2c": ["test_ctrl_1m"],
-    "test_usb": ["test_bus_reset"],
-}
+    """The IHP cell model with the `delayed_<pin>` nets driven (gl_support.shim_cells). Icarus 12 needs it; Icarus 13
+    (the version of the Tiny Tapeout gl_test job) drives them itself, so it gets the original."""
+    return PDK_CELLS[1] if iverilog_major() >= 13 else shim_cells(PDK_CELLS[1], SHIM_CELLS)
 
 
 def sources(gl):
@@ -155,7 +128,7 @@ def main():
     ap.add_argument("--gl", metavar="NETLIST", help="run on this gate-level netlist")
     ap.add_argument("-j", type=int, default=0, help="parallel jobs (default: min(cpus, modules))")
     ap.add_argument("--waves", action="store_true", help="dump <module>.fst in the module's sim_build dir")
-    ap.add_argument("--smoke", action="store_true", help="run only the tests listed in SMOKE (combine with --gl)")
+    ap.add_argument("--smoke", action="store_true", help="run only the tests listed in gl_tests.txt (combine with --gl)")
     ap.add_argument("--blocks", action="store_true",
                     help="run the block testbenches (positional arguments are block names)")
     a = ap.parse_args()
@@ -167,8 +140,14 @@ def main():
     if a.smoke:
         if a.modules or a.filt:
             ap.error("--smoke takes no modules and no -k")
-        a.modules = list(SMOKE)
-        a.filt = "(" + "|".join(t for ts in SMOKE.values() for t in ts) + ")$"
+        smoke = gl_tests()
+        stale = check_gl_list(smoke)
+        if stale:
+            print("gl_tests.txt lists tests that do not exist: " + ", ".join(stale))
+            print("TESTBENCH_RESULT: FAIL")
+            return 1
+        a.modules = list(smoke)
+        filters = {m: module_filter(m, ts) for m, ts in smoke.items()}
 
     mods = [m[:-3] if m.endswith(".py") else m for m in a.modules]
     mods = [os.path.basename(m) for m in mods]
@@ -179,7 +158,8 @@ def main():
         print("TESTBENCH_RESULT: FAIL")
         return 1
 
-    filt_given = bool(a.filt)
+    filters = locals().get("filters") or {}
+    filt_given = bool(a.filt or filters)
     mode = "gl" if a.gl else "rtl"
     base = os.path.join(HERE, "sim_build", mode)
     # Each invocation works in its own directory, so any number of runs can go in parallel. It is removed
@@ -196,7 +176,8 @@ def main():
         return 1
 
     jobs = a.j if a.j > 0 else min(os.cpu_count() or 1, len(mods))
-    tasks = [(m, a.gl, a.waves, build_dir, os.path.join(base, m), a.filt) for m in mods]
+    tasks = [(m, a.gl, a.waves, build_dir, os.path.join(base, m), filters.get(m, a.filt)) for m in mods]
+    ran = set()
     failed = 0
     total = 0
     ctx = multiprocessing.get_context("spawn")
@@ -216,6 +197,7 @@ def main():
                 continue
             for name, status, secs, msg in results:
                 total += 1
+                ran.add(f"{module}.{name}")
                 if status == "FAIL":
                     failed += 1
                 line = f"{status} {module}::{name} ({secs:.1f}s)"
@@ -226,6 +208,11 @@ def main():
                 # runner raised although every parsed test passed: treat as failure
                 failed += 1
                 print(f"FAIL {module}::<runner>  {err}")
+    if filters:
+        missing = [f"{m}.{t}" for m, ts in gl_tests().items() for t in ts if f"{m}.{t}" not in ran]
+        if missing:
+            failed += 1
+            print("FAIL listed tests did not run: " + ", ".join(missing))
     if filt_given and total == 0 and not failed:
         failed += 1
         print(f"FAIL no test matched {a.filt!r}")

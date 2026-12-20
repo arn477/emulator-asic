@@ -231,7 +231,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | Path | Contents |
 |---|---|
 | `sw/tests/` | Unit tests of the toolchain, plus `test_parity.py`, which checks that `isa.sv` and the RTL register decode match `isa.py` and `regs.py` |
-| `test/` | cocotb tests: `test_*.py` protocol and host tests against the independent device models in `models/` (with simulator-free self-tests, `models/selftest_*.py`), shared `harness.py`, runner `run.py` (`--blocks`, `--gl`, `--smoke`). `Makefile`, `tb.v` and `requirements.txt` are the Tiny Tapeout contract. |
+| `test/` | cocotb tests: `test_*.py` protocol and host tests against the independent device models in `models/` (with simulator-free self-tests, `models/selftest_*.py`), shared `harness.py`, runner `run.py` (`--blocks`, `--gl`, `--smoke`), `gl_tests.txt` (the tests that also run on gate-level netlists, read by `run.py` and the `Makefile` through `gl_support.py`). `Makefile`, `tb.v` and `requirements.txt` are the Tiny Tapeout contract. |
 | `test/xcheck_scenarios.py`, `scripts/sigrok_check.py` | Independent cross-check: scenarios dump the pin levels to VCD and sigrok's protocol decoders (not written by us) decode them (CI entry `sigrok`) |
 | `test/published_vectors.py`, `test/test_published.py`, `sw/tests/test_published.py`, `test/blocks/lane/test_published.py` | Known-answer vectors from published sources (RevEng CRC catalogue, USB-IF CRC paper, a captured Ethernet frame) against the golden model, the RTL CRC unit and the firmware; sources cited in the first file |
 | `test/blocks/` | Component tests: the lane on its own, compared with the golden model every cycle |
@@ -271,7 +271,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   (1.08 V, 125 C), +7.48 ns typical and +10.73 ns fast. Worst hold slack is +0.10 ns (fast corner; +0.29 typical, +0.61
   slow). Those are the flow's own STA numbers with extracted parasitics. They have not been cross-checked with another STA
   tool, and the closure relies on tightened resizer settings (see [docs/DESIGN.md](docs/DESIGN.md#8-implementation-numbers)).
-  The `gl_test` runs the Tiny Tapeout test (`test_host`) on the post-layout netlist, not the whole protocol suite.
+  The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
 - **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 51.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
   (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
   cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.

@@ -8,6 +8,9 @@ on:
       - 'info.yaml'
       - '*.py'              # root-level LibreLane plugin (librelane_plugin_sram_pdn.py, odb_stripes.py)
       - 'test/Makefile'
+      # The gate-level test list and its support code, but not test_*.py: a ~45 min hardening run per test edit costs too much.
+      - 'test/gl_tests.txt'
+      - 'test/gl_support.py'
       - 'test/tb.v'
       - 'test/sram_model/**'
       - '.github/workflows/gds.yaml'
