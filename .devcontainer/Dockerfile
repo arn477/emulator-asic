@@ -28,11 +28,12 @@ RUN --mount=type=bind,source=.devcontainer/versions.env,target=/versions.env \
     echo "$sum  /tmp/suite.tgz" | sha256sum -c -; \
     tar -xzf /tmp/suite.tgz -C /opt; rm /tmp/suite.tgz
 
-# Standalone Icarus Verilog for cocotb, the version the Tiny Tapeout gl_test action installs. Built from the upstream
-# tag (its commit is checked) because Tiny Tapeout only ships an amd64 .deb. Standalone because the suite's vvp wrapper
-# forces the suite's own lib/ dir, whose libgpi.so (a cocotb dev build) does not match pip's cocotb ("undefined symbol:
-# gpi_debug_enabled"; seen with the linux-arm64 build, while the x64 build in CI works). Installed in /usr/local/bin,
-# ahead of the suite.
+# Standalone Icarus Verilog for cocotb, the version the Tiny Tapeout gl_test action installs (CI uses that build in every
+# job that simulates). Built from the upstream tag, whose commit is checked, because Tiny Tapeout only ships an amd64
+# .deb. Not the OSS CAD Suite's iverilog (14-devel): its vvp wrapper forces the suite's own lib/ dir, whose libgpi.so (a
+# cocotb dev build) does not match pip's cocotb ("undefined symbol: gpi_debug_enabled", seen on linux-arm64).
+# Installed in /usr/local/bin, ahead of the suite. `iverilog -V` prints "v13_0-dirty": autoconf.sh regenerates the
+# tracked configure script, so the git describe is dirty; the TT .deb reports the same string.
 RUN --mount=type=bind,source=.devcontainer/versions.env,target=/versions.env \
     set -eux; . /versions.env; \
     apt-get update; \

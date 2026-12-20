@@ -39,6 +39,14 @@ jobs:
           tools-ref: ${{ env.TT_TOOLS_REF }}
           librelane-version: ${{ env.LIBRELANE_VERSION }}
 
+      # The action takes the PDK from LibreLane's default, not from us. versions.env (container, synth_gate) must name the
+      # same IHP-Open-PDK commit and LibreLane release that signed off the layout.
+      - name: Signed-off PDK and LibreLane match versions.env
+        run: |
+          jq . tt_submission/pdk.json
+          test "$(jq -r .PDK_VERSION tt_submission/pdk.json)" = "$IHP_PDK_REF"
+          test "$(jq -r .FLOW_VERSION tt_submission/pdk.json)" = "$LIBRELANE_VERSION"
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04

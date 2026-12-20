@@ -67,7 +67,7 @@ Verilator, the IHP SG13CMOS5L cell views and the Python dependencies, and its po
 `tools/ihp/`. CI sets up the same tools on `ubuntu-24.04`, at the same versions: every pin (OSS CAD Suite release and
 sha256, Icarus Verilog 13.0, uv, the IHP-Open-PDK commit, the tt-support-tools commit, LibreLane) lives in
 [`.devcontainer/versions.env`](.devcontainer/versions.env), which the Dockerfile, the composite actions in
-`.github/actions/`, `gds.yaml` and `scripts/harden_local.sh` all read, and `scripts/check_versions.py` (the `versions`
+`.github/actions/`, `gds.yaml` and `scripts/harden_local.sh` all read, and `scripts/check_versions.py` (tested by `scripts/test_check_versions.py`; the `versions`
 workflow) fails when anything hardcodes a value that differs from it or when it disagrees with the
 `TinyTapeout/tt-gds-action` pin. To change a version, edit that file only. To set up by hand instead:
 
@@ -77,8 +77,11 @@ workflow) fails when anything hardcodes a value that differs from it or when it 
   assembler and golden model use only the standard library.
 - Icarus Verilog 13.0 (`iverilog`) on `PATH`, for the cocotb tests and the lockstep check: the version Tiny Tapeout's
   gate-level test uses. Debian/Ubuntu's `iverilog` package is 12; the container builds tag `v13_0` from source, and CI
-  installs Tiny Tapeout's `.deb` of the same commit. Put it ahead of the OSS CAD Suite on `PATH`: the suite's `vvp`
-  wrapper forces its own `libgpi` (a cocotb dev build) and breaks pip's cocotb on arm64.
+  installs Tiny Tapeout's `.deb` of the same commit. Put it ahead of the OSS CAD Suite on `PATH` (the suite has its own
+  iverilog 14-devel, and its `vvp` wrapper forces a `libgpi` that breaks pip's cocotb on arm64).
+- Python: 3.12 for the container and our workflows. The Tiny Tapeout actions (gds, precheck, gl_test), the `test` workflow
+  and the tt-support-tools venv of `scripts/harden_local.sh` use 3.11 (`TT_PYTHON_VERSION`); the packages are the same
+  either way (`uv.lock`).
 - For `scripts/formal.sh`, `formal/teeth.py`, `scripts/synth.sh`: the OSS CAD Suite. `scripts/env.sh` expects it in
   `tools/suite/oss-cad-suite` if that directory exists (`tools/` is not tracked), else on `PATH`.
 - For `scripts/synth.sh` and gate-level runs: the IHP SG13CMOS5L liberty files and Verilog cell models in `tools/ihp/`

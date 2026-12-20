@@ -40,7 +40,7 @@ setup() {
         rm -rf .venv-tt  # its requirements may have changed with the checkout
     fi
     if [ ! -x .venv-tt/bin/python ]; then
-        uv venv -q --python 3.12 .venv-tt
+        uv venv -q --python "$TT_PYTHON_VERSION" .venv-tt
         uv pip install -q --python .venv-tt/bin/python -r tt/requirements.txt
     fi
     # src/user_config.json + src/config_merged.json (the DEF template path is ../tt/tech/...)
