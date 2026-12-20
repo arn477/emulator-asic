@@ -17,3 +17,15 @@ runs/
 src/user_config.json
 src/config_merged.json
 .claude/
+
+# Vivado run artefacts
+.Xil/
+clockInfo.txt
+*.jou
+*.str
+*.dcp
+*.bit
+*.runs/
+*.cache/
+*.hw/
+*.ip_user_files/
