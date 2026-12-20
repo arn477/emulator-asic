@@ -1,6 +1,7 @@
 # Synthesis regression gate (scripts/synth_gate.py): chip area, sequential area, cell count and ABC delay of the
-# flattened design, and the area of every module, against scripts/synth_baseline.json. Fails when one grows by more than
-# 3 percent; refresh the baseline in the PR that causes it on purpose (python3 scripts/synth_gate.py --update-baseline).
+# flattened design, and the area of every module, against scripts/synth_baseline.json. Synthesis is deterministic, so it fails
+# when one moves by more than 0.5 percent in either direction (a ratchet: shrinking needs a baseline refresh too);
+# refresh the baseline in the PR that causes it on purpose (python3 scripts/synth_gate.py --update-baseline).
 name: synth_gate
 on: [push, pull_request]
 jobs:

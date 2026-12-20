@@ -1,5 +1,5 @@
 # Code (Verilator line/toggle) and functional (ISA, host interface) coverage of the RTL by the test suite.
-# Informational: it never gates a merge. The report is uploaded as an artifact.
+# The coverage values are informational and never gate a merge; the job does fail when a lockstep seed or a test fails. The report is uploaded as an artifact.
 name: coverage
 on: [push, workflow_dispatch]
 jobs:
@@ -24,6 +24,7 @@ jobs:
       - name: Install OSS CAD Suite (Verilator, Icarus)
         uses: ./.github/actions/setup-oss-cad
       - name: Coverage
+        shell: bash   # -o pipefail: the exit code of coverage.py (failed lockstep seeds or tests) must survive `| tee`
         run: |
           # The suite goes last on PATH so that its bundled Python does not hide the one with cocotb.
           export PATH="$PATH:/tmp/oss-cad-suite/bin"

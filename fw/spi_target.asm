@@ -5,7 +5,8 @@
 ; Pins    : in slots  i0 = SCK,  i1 = MOSI,  i2 = CS_n;   out slot  d0 = MISO (driven all the time).
 ; Defines : none. The firmware follows the master edge by edge with `wait`/`br`, nothing is timed: no `@` and no
 ;           `.period`. MISO changes about 4 cycles after the falling SCK edge and MOSI is sampled about 4 cycles
-;           after the rising one, so the master's SCK half period should be at least 6 cycles (5 MHz proven; 6 MHz fails).
+;           after the rising one, so the master's SCK half period should be at least 6 cycles (5 MHz tested; 6 MHz fails, pinned by
+;           test_spi.py test_target_6mhz_fails).
 ; CS setup: bit 7 of the first reply byte is on MISO 10 cycles after CS_n reaches the pad: 2 (input synchroniser) + 1
 ;           (`wait`) + 1 (`call`) + 1 (`br txne`) + 1 (`pull`) + 1 (`ret`) + 1 (`out`) + 2 (output register, pad). Before
 ;           that MISO idles high. The master must not sample MISO earlier, i.e. CS_n must fall at least 10 cycles (167 ns

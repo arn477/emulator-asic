@@ -111,6 +111,10 @@ def main():
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
     seeds = list(range(a.seed_base, a.seed_base + a.seeds))
+    known = {os.path.basename(f)[:-3] for _, (_, _, d) in suites().items() for f in glob.glob(os.path.join(d, "test_*.py"))}
+    unknown = [m for m in a.modules if (os.path.basename(m)[:-3] if m.endswith(".py") else os.path.basename(m)) not in known]
+    if unknown:   # a typo must not turn into a green run of zero tests
+        sys.exit(f"randinit: unknown test module(s): {', '.join(unknown)}; known: {', '.join(sorted(known))}")
     t0 = time.time()
     tasks = []
     for suite, (top, srcs, tdir) in suites().items():
@@ -171,10 +175,15 @@ def main():
     for e in errs:
         bad += 1
         print("FAIL " + e)
+    if not tasks:
+        print("FAIL no test runs were selected (check --suite and the module names)")
+        bad += 1
     n = len(seen)
     print(f"{n} tests x {len(seeds)} seeds (random power-up), {bad} failed, {xfail} xfail, {xpass} xpass, "
           f"{time.time() - t0:.0f}s")
     if bad or xpass:
+        fseeds = sorted({s for by_seed in seen.values() for s, (ok, _) in by_seed.items() if not ok})
+        print(f"seeds that failed: {fseeds}; seed base of this run: {a.seed_base}")
         print(f"reproduce: python scripts/randinit.py --seed-base <seed> --seeds 1 <module>   (logs: {base})")
     else:
         shutil.rmtree(base, ignore_errors=True)

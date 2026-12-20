@@ -8,11 +8,12 @@
 ;                  tick timer), CLK chip clock in Hz (default 60000000).
 ;           The half period must be at least 2 cycles for the code; MISO is sampled 2 cycles before the edge reaches
 ;           the pad, so against a slave that changes MISO at the SCK edge the fastest that works is a half period of
-;           4 cycles (7.5 MHz, proven in all modes; 10 MHz fails in mode 0).
+;           4 cycles (7.5 MHz, tested in all modes; 10 MHz was observed to fail in mode 0, not tested).
 ;           CS_SETUP cycles from CS_n low to the start of the tick grid of the first byte of a frame (default 12 = 200 ns
 ;                  at 60 MHz, 0..255). MISO is sampled 3 cycles after the grid starts, so a slave sees CS_n 12 + 3 cycles
 ;                  (250 ns) before its first sample. spi_target.asm needs 10 (see its header), which is why lane to lane
-;                  (basys3 self-test) fails with 5 cycles: it read the idle level (1) instead of bit 7. Most SPI devices
+;                  (basys3 self-test) fails with 5 cycles: it read the idle level (1) instead of bit 7. The minimum is
+;                  10 - 3 = 7: test_spi.py test_ctrl_cs_setup_lower_bound runs 7 (works) and 6 and 5 (fail). Most SPI devices
 ;                  need tCSS of 5 to 100 ns, so 200 ns is safe; a longer CS_SETUP only delays the frame start.
 ; FIFO    : TX FIFO (host -> lane): bytes to send; tag = last byte of the frame (CS_n goes high after it).
 ;           RX FIFO (lane -> host): one byte per TX byte, tag copied from the TX byte, so the last byte of a

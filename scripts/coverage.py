@@ -18,7 +18,10 @@ Two stimulus sources are measured, each in two simulators built from the same so
 
 Outputs go to build/coverage/: summary.txt (the table printed at the end), uncovered.txt (every uncovered
 RTL line and every functional bin never hit), annotated/ (verilator_coverage --annotate of everything merged),
-and the raw data. Exit code is 0 when the measurement ran; it does not gate on coverage values.
+and the raw data. Every lockstep run (Verilator and Icarus) is replayed on the golden model and compared on every cycle
+and at the end (the same check as scripts/lockstep.py), and every cocotb test of both simulators must pass. Exit code
+is non-zero when any run failed, so a measurement of a broken design cannot pass as a coverage figure; coverage values
+themselves are not gated.
 """
 import argparse
 import collections
@@ -38,6 +41,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.join(ROOT, "sw"))
 from filelist import rtl_sources  # noqa: E402
+import lockstep as lockstep_check  # noqa: E402  (scripts/lockstep.py: model replay of a trace)
 
 TEST = os.path.join(ROOT, "test")
 SRC = os.path.join(ROOT, "src")
@@ -59,30 +63,48 @@ def run(cmd, **kw):
 
 # ------------------------------------------------------------------ lockstep
 def gen_programs(seed, d):
+    """Writes the programs of a seed (same draw as scripts/lockstep.py) and returns a golden-model Cluster loaded with them."""
     from metronome.randprog import random_program
+    from metronome.model import Cluster
     os.makedirs(d, exist_ok=True)
     rng = random.Random(seed)
+    cl = Cluster()
     for k in range(4):
         words = random_program(rng, 512, PROFILES[(seed + k) % len(PROFILES)])
+        cl.mem[k][:] = words
         for b in range(2):
             with open(os.path.join(d, f"lane{k}_{b}.hex"), "w") as f:
                 f.write("\n".join(f"{w:04x}" for w in words[256 * b:256 * b + 256]) + "\n")
+    return cl
+
+
+def replay(d, cl, cycles, out):
+    """Model replay of the trace the simulator just wrote; returns an error text or None."""
+    if "TRACE_DONE" not in out:
+        return "simulation did not finish: " + out[-300:]
+    n, _, err = lockstep_check.check(os.path.join(d, "trace.txt"), cl)
+    if err is None and n < cycles:
+        err = f"only {n} cycles compared"
+    return err or lockstep_check.check_memory(d, cl)
 
 
 def lockstep_job(job):
     seed, cycles, base = job
     d = os.path.join(base, f"s{seed}")
-    gen_programs(seed, d)
+    cl = gen_programs(seed, d)
     rel = f"s{seed}"
     r = subprocess.run([os.path.join(base, "vl", "Vtb_lockstep"), f"+SEED={seed}", f"+CYCLES={cycles}",
                         f"+DIR={rel}", f"+verilator+coverage+file+{os.path.join(base, f'cov_{seed}.dat')}"],
                        cwd=base, capture_output=True, text=True)
-    ok = "TRACE_DONE" in r.stdout
+    err = replay(d, cl, cycles, r.stdout)
+    if err:
+        err = "verilator: " + err
+    cl = gen_programs(seed, d)   # a fresh model for the Icarus run, which writes its own trace
     r = subprocess.run(["vvp", os.path.join(base, "l.vvp"), f"+SEED={seed}", f"+CYCLES={cycles}", f"+DIR={rel}",
                         f"+FCOV={os.path.join(base, f'fcov_{seed}.txt')}"], cwd=base, capture_output=True, text=True)
-    ok = ok and "TRACE_DONE" in r.stdout
+    err = err or (("icarus: " + e) if (e := replay(d, cl, cycles, r.stdout)) else None)
     shutil.rmtree(d, ignore_errors=True)
-    return seed, ok
+    return seed, err
 
 
 def lockstep(a, out):
@@ -101,14 +123,15 @@ def lockstep(a, out):
     t = time.time()
     bad = 0
     with cf.ProcessPoolExecutor(a.j) as ex:
-        for seed, ok in ex.map(lockstep_job, [(s, a.cycles, base) for s in range(1, a.seeds + 1)]):
-            if not ok:
+        for seed, err in ex.map(lockstep_job, [(s, a.cycles, base) for s in range(1, a.seeds + 1)]):
+            if err:
                 bad += 1
-                print(f"lockstep seed {seed}: simulation did not finish")
+                print(f"FAIL lockstep seed {seed}: {err}")
     print(f"lockstep: done in {time.time() - t:.0f}s", flush=True)
     return {"dat": sorted(glob.glob(os.path.join(base, "cov_*.dat"))),
             "fcov": sorted(glob.glob(os.path.join(base, "fcov_*.txt"))),
-            "info": f"{a.seeds} seeds x {a.cycles} cycles ({bad} failed to finish)"}
+            "info": f"{a.seeds} seeds x {a.cycles} cycles, each compared with the model ({bad} failed)",
+            "failed": bad}
 
 
 # --------------------------------------------------------------------- cocotb
@@ -166,18 +189,19 @@ def cocotb(a, out):
         jobs.append(("verilator", m, vb, os.path.join(base, "vl_" + m), None))
         jobs.append(("icarus", m, ib, os.path.join(base, "iv_" + m), os.path.join(base, f"fcov_{m}.txt")))
     ctx = multiprocessing.get_context("fork")   # workers reuse the runners (and their build state) from here
-    tests = fails = 0
+    tests = fails = 0   # tests: per simulator; fails: over both simulators
     with cf.ProcessPoolExecutor(a.j, mp_context=ctx) as ex:
         for job, (module, n, bad, err) in zip(jobs, ex.map(cocotb_job, jobs)):
             if job[0] == "verilator":
                 tests += n
-                fails += bad
+            fails += bad
             if bad:
                 print(f"cocotb {job[0]} {module}: {bad} failed {err[:200]}")
     print(f"cocotb: done in {time.time() - t:.0f}s", flush=True)
     return {"dat": sorted(glob.glob(os.path.join(base, "vl_*", "coverage.dat"))),
             "fcov": sorted(glob.glob(os.path.join(base, "fcov_*.txt"))),
-            "info": f"{tests} tests in {len(mods)} modules, {fails} failed"}
+            "info": f"{tests} tests in {len(mods)} modules on Verilator and Icarus, {fails} failed",
+            "failed": fails}
 
 
 def reuse(out, name, dat, fcov):
@@ -480,7 +504,10 @@ def main():
     emit("")
     emit(f"{len(missing)} functional bins never hit; details in {os.path.relpath(a.out, ROOT)}/uncovered.txt")
     emit(f"total time {time.time() - t0:.0f}s")
-    return 0
+    failed = sum(srcs[n].get("failed", 0) for n in names)
+    if failed:
+        emit(f"COVERAGE: FAIL ({failed} failed runs; coverage figures above are not valid)")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

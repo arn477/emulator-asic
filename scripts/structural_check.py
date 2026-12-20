@@ -9,9 +9,11 @@
      and there are no asynchronous set/reset flops (the design resets synchronously from rst_n)
   3. flip-flops and memories without a reset (per module, before flattening) are exactly the ones in the allowlist
      (scripts/noreset_allowlist.txt: `module.signal  # why it needs no reset`). A new one fails; a stale entry fails.
-  4. every bit of ui_in[7:3] and uio_in reaches state only through the input synchroniser (metronome_core's
-     pin_q1/pin_q2): the forward combinational cone of each input bit is traced through the flattened netlist
-     and may end only in a pin_q1 flip-flop. Reaching any other flip-flop, memory, macro pin or output port fails.
+  4. every asynchronous input reaches state only through its own named synchroniser: the forward combinational
+     cone of each input bit is traced through the flattened netlist and may end only in that flop (SYNC below):
+     ui_in[0] SCK -> host_spi sck_q, ui_in[1] MOSI -> mosi_q, ui_in[2] CS_n -> cs_q, rst_n -> top-level rst_q,
+     ui_in[7:3] and uio_in -> metronome_core pin_q1. Reaching any other flip-flop (a direct, unsynchronised use),
+     memory, macro pin or output port fails.
 
 (Multiple drivers, combinational loops and undriven wires are `check -assert` in the .ys script.)
 """
@@ -28,8 +30,11 @@ FF_SYNC = {"$sdff", "$sdffe", "$sdffce"}
 FF_ASYNC = {"$adff", "$adffe", "$dffsr", "$dffsre", "$aldff", "$aldffe"}
 LATCH = {"$dlatch", "$adlatch", "$dlatchsr", "$sr"}
 SEQ_PREFIX = ("$dff", "$sdff", "$adff", "$aldff", "$mem", "$dlatch", "$adlatch", "$sr")
-SYNC_FF_NAME = "pin_q1"      # metronome_core: logic [12:0] pin_q1, pin_q2 (first synchroniser stage)
-GUARDED = [("ui_in", range(3, 8)), ("uio_in", range(0, 8))]
+# input bit -> the only flop (last hierarchical name segment) its cone may end in: the first synchroniser stage
+SYNC = {("ui_in", 0): "sck_q", ("ui_in", 1): "mosi_q", ("ui_in", 2): "cs_q", ("rst_n", 0): "rst_q"}
+SYNC.update({("ui_in", i): "pin_q1" for i in range(3, 8)})
+SYNC.update({("uio_in", i): "pin_q1" for i in range(8)})
+GUARDED = list(SYNC)
 
 
 def mod_name(n):
@@ -147,32 +152,31 @@ def check_input_sync(flat, fails):
     out_bits = {b: n for n, p in top["ports"].items() if p["direction"] == "output" for b in p["bits"]
                 if isinstance(b, int)}
     report = collections.OrderedDict()
-    for port, rng in GUARDED:
-        for i in rng:
-            start = top["ports"][port]["bits"][i]
-            seen, work, ends = {start}, [start], set()
-            while work:
-                b = work.pop()
-                if b in out_bits:
-                    ends.add(f"OUTPUT {out_bits[b]}")
-                for cn, p in readers.get(b, []):
-                    c = top["cells"][cn]
-                    t = c["type"]
-                    if t.startswith(SEQ_PREFIX) or not t.startswith("$"):
-                        q = [x for x in c["connections"].get("Q", []) if isinstance(x, int)]
-                        ends.add(f"{t} {p} -> " + (base(nm.get(q[0], cn)) if q else cn))
-                        continue
-                    for op, ob in c["connections"].items():
-                        if c["_dirs"].get(op) == "output":
-                            for x in ob:
-                                if isinstance(x, int) and x not in seen:
-                                    seen.add(x)
-                                    work.append(x)
-            report[f"{port}[{i}]"] = ends
-            for e in ends:
-                if not (e.startswith(("$dff", "$sdff")) and e.endswith("-> " + "u_core." + SYNC_FF_NAME)
-                        and " D -> " in e):
-                    fails.append(f"{port}[{i}] reaches {e} (not only the input synchroniser {SYNC_FF_NAME})")
+    for port, i in GUARDED:
+        start = top["ports"][port]["bits"][i]
+        seen, work, ends = {start}, [start], set()
+        while work:
+            b = work.pop()
+            if b in out_bits:
+                ends.add(f"OUTPUT {out_bits[b]}")
+            for cn, p in readers.get(b, []):
+                c = top["cells"][cn]
+                t = c["type"]
+                if t.startswith(SEQ_PREFIX) or not t.startswith("$"):
+                    q = [x for x in c["connections"].get("Q", []) if isinstance(x, int)]
+                    ends.add(f"{t} {p} -> " + (base(nm.get(q[0], cn)) if q else cn))
+                    continue
+                for op, ob in c["connections"].items():
+                    if c["_dirs"].get(op) == "output":
+                        for x in ob:
+                            if isinstance(x, int) and x not in seen:
+                                seen.add(x)
+                                work.append(x)
+        report[f"{port}[{i}]"] = ends
+        for e in ends:
+            if not (e.startswith(("$dff", "$sdff")) and " D -> " in e
+                    and e.rsplit("-> ", 1)[1].split(".")[-1] == SYNC[(port, i)]):
+                fails.append(f"{port}[{i}] reaches {e} (not only its synchroniser {SYNC[(port, i)]})")
     return report
 
 
@@ -207,7 +211,7 @@ def main():
         fails.append(f"stale allowlist entry {m}.{s}: no such unreset flop/memory any more")
 
     rep = check_input_sync(flat, fails)
-    print("input pins -> state (ui_in[7:3], uio_in):")
+    print("input pins -> state (ui_in, uio_in, rst_n):")
     for k, ends in rep.items():
         print(f"  {k}: " + ", ".join(sorted(ends)))
 

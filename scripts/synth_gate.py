@@ -2,15 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Synthesis regression gate: area, sequential area, cell count and ABC delay against a checked-in baseline.
 
-    python3 scripts/synth_gate.py [--corner slow_1p08V_125C] [--threshold 3] [--no-run] [--update-baseline]
+    python3 scripts/synth_gate.py [--corner slow_1p08V_125C] [--threshold 0.5] [--no-run] [--update-baseline]
 
 Runs scripts/synth.sh (flattened Yosys + ABC on the IHP SG13CMOS5L cells; `--no-run` reads the build/syn/<corner>/
 outputs of an earlier run instead), extracts the numbers from stat.txt / yosys.log, and runs a second, non-flattened
 pass (build/syn/<corner>/modules.txt) for the area of every module on its own. The figures are compared with
 scripts/synth_baseline.json. The run fails when the chip area, the sequential area, the cell count or the ABC delay
-grows by more than --threshold percent (default 3), or when one module grows by more than that AND by at least
-MODULE_MIN_UM2 (so a few gates in a small module are not a failure). Shrinking is never a failure; the table says
-when the baseline is worth refreshing. Chip area excludes the SRAM macros (the liberty has no area for them).
+moves by more than --threshold percent (default 0.5), or when one module moves by more than that AND by at least
+MODULE_MIN_UM2 (about one gate: just above float rounding, so a small module cannot grow unnoticed). Synthesis is
+bit-exact deterministic for a given tool and PDK version, so the threshold only has to absorb rounding. The gate is a
+ratchet: shrinking by more than the threshold fails too, until the baseline is refreshed, so headroom freed by an
+optimisation cannot be spent later without anyone noticing. Chip area excludes the SRAM macros (the liberty has no
+area for them).
 
 `--update-baseline` rewrites scripts/synth_baseline.json from the run: do it in the PR that intentionally changes
 area or timing, and say why in the description. Numbers are deterministic for a given Yosys/ABC and PDK version
@@ -25,7 +28,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, "scripts", "synth_baseline.json")
-MODULE_MIN_UM2 = 300.0   # per-module growth below this is noise-level (about 40 two-input gates)
+MODULE_MIN_UM2 = 1.0     # per-module change below this is rounding (the smallest cell is about 5 um2)
 TARGET_PS = 9000         # same default as scripts/synth.sh
 
 
@@ -84,7 +87,7 @@ def pct(new, old):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corner", default="slow_1p08V_125C", choices=["slow_1p08V_125C", "typ_1p20V_25C"])
-    ap.add_argument("--threshold", type=float, default=3.0, help="allowed growth in percent (default 3)")
+    ap.add_argument("--threshold", type=float, default=0.5, help="allowed change in percent (default 0.5)")
     ap.add_argument("--no-run", action="store_true", help="read build/syn/<corner>/ of an earlier synth.sh run")
     ap.add_argument("--update-baseline", action="store_true", help="write the measured numbers as the new baseline")
     ap.add_argument("--baseline", default=BASELINE)
@@ -109,30 +112,28 @@ def main():
             sys.exit(f"baseline is for corner {base.get('corner')}, run with --corner {base.get('corner')}")
 
     b = base or cur
-    fails, better = [], False
+    fails = []
     print(f"{'metric':28s}{'baseline':>14s}{'now':>14s}{'delta':>9s}")
     rows = [("chip area (um2)", "area_um2"), ("  sequential area (um2)", "seq_area_um2"),
             ("cells", "cells"), ("ABC delay (ps)", "delay_ps")]
     for label, k in rows:
         d = pct(cur[k], b[k])
-        bad = d > a.threshold
-        better |= d < -a.threshold
+        bad = abs(d) > a.threshold
         print(f"{label:28s}{b[k]:>14,.1f}{cur[k]:>14,.1f}{d:>+8.2f}%" + ("  FAIL" if bad else ""))
         if bad:
-            fails.append(f"{label.strip()} grew {d:.2f}% (limit {a.threshold}%)")
+            fails.append(f"{label.strip()} {'grew' if d > 0 else 'shrank'} {abs(d):.2f}% (limit {a.threshold}%)")
     print(f"\nper module (local area, um2; modules are synthesised on their own)")
     for m in sorted(set(cur["modules_um2"]) | set(b["modules_um2"])):
         n, o = cur["modules_um2"].get(m, 0.0), b["modules_um2"].get(m, 0.0)
         d = pct(n, o) if o else (100.0 if n else 0.0)
-        bad = d > a.threshold and n - o >= MODULE_MIN_UM2
-        better |= d < -a.threshold and o - n >= MODULE_MIN_UM2
+        bad = abs(d) > a.threshold and abs(n - o) >= MODULE_MIN_UM2
         print(f"  {m:26s}{o:>14,.1f}{n:>14,.1f}{d:>+8.2f}%" + ("  FAIL" if bad else ""))
         if bad:
-            fails.append(f"module {m} grew {d:.2f}% ({n - o:+.0f} um2)")
+            fails.append(f"module {m} {'grew' if d > 0 else 'shrank'} {abs(d):.2f}% ({n - o:+.1f} um2)")
     for f in fails:
         print("FAIL " + f)
-    if base and better and not fails:
-        print("note: something shrank by more than the threshold; consider --update-baseline")
+    if fails and base:
+        print("If the change is intended (growth or shrink), refresh with --update-baseline in this PR and say why.")
     if base:
         print("SYNTH_GATE: " + ("FAIL" if fails else "PASS"))
     return 1 if fails else 0

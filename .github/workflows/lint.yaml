@@ -10,6 +10,8 @@ jobs:
       - uses: ./.github/actions/versions
       - name: Install OSS CAD Suite
         uses: ./.github/actions/setup-oss-cad
+      - name: info.yaml source_files match what formal, FPGA and lint use
+        run: python3 scripts/filelist.py --check
       - name: Lint
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"

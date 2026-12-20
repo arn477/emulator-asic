@@ -235,3 +235,55 @@ async def test_ctrl_to_target(dut):
     c.spi_div = 8
     for hz in (1_000_000, 2_500_000):      # lane to lane the delays of both lanes add up: 5 MHz is too fast
         await lane_to_lane(c, hz, 6, 7)
+
+
+# spi_target.asm (header, "CS setup") needs CS_n low 10 cycles before the master's first MISO sample; spi_ctrl.asm
+# samples MISO 3 cycles after the start of its tick grid, which starts CS_SETUP cycles after CS_n falls.
+TARGET_CS_SETUP_CYCLES = 10
+CTRL_SAMPLE_AFTER_GRID = 3
+CS_SETUP_MIN = TARGET_CS_SETUP_CYCLES - CTRL_SAMPLE_AFTER_GRID
+
+
+@cocotb.test()
+async def test_ctrl_cs_setup_lower_bound(dut):
+    """The default CS_SETUP of spi_ctrl is not slack to be trimmed: the target needs CS_SETUP + 3 >= 10 cycles, so 7
+    works and every value below it makes the first reply byte (bit 7 read from the idle-high MISO) come back wrong."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    await lane_to_lane(c, 1_000_000, 6, 7, cs_setup=CS_SETUP_MIN)          # at the minimum: transfers
+    for cs in (CS_SETUP_MIN - 1, 5):
+        try:
+            await lane_to_lane(c, 1_000_000, 6, 7, cs_setup=cs)
+        except AssertionError:
+            continue
+        raise AssertionError(f"CS_SETUP={cs} (below the minimum {CS_SETUP_MIN}) still transferred: "
+                             f"fw/spi_target.asm's 10-cycle CS setup no longer binds, update the header and this test")
+
+
+# ------------------------------------------------------------------ rate limits stated in the README
+
+async def must_fail(coro, what):
+    """The README says this combination fails; if it starts to work, the README (and the firmware header) is stale."""
+    try:
+        await coro
+    except AssertionError as e:
+        return str(e)[:160]
+    raise AssertionError(f"{what} passed; the limit in README.md and the firmware header is out of date")
+
+
+@cocotb.test()
+async def test_target_6mhz_fails(dut):
+    """spi_target needs a half period of 6 cycles or more: 5 MHz (6 cycles) works (test_target), 6 MHz (5 cycles) does not."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    why = await must_fail(target_case(c, 6_000_000, 8, 60, cs_setup_ns=200), "spi_target at 6 MHz SCK")
+    dut._log.info("spi_target at 6 MHz fails as documented: %s", why)
+
+
+@cocotb.test()
+async def test_lane_to_lane_5mhz_fails(dut):
+    """Controller lane to target lane: 2.5 MHz works (test_ctrl_to_target), 5 MHz does not, the delays of both add up."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    why = await must_fail(lane_to_lane(c, 5_000_000, 6, 7), "spi_ctrl to spi_target at 5 MHz SCK")
+    dut._log.info("lane to lane at 5 MHz fails as documented: %s", why)
