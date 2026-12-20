@@ -104,6 +104,25 @@ async def test_tx_frames(dut):
 
 
 @cocotb.test()
+async def test_tx_never_reads_unwritten_ram(dut):
+    """After the very first frame the lane state holds no X: the firmware must not load RAM it never wrote.
+
+    The send loop prefetches the next word; at the last word of a frame that is the word after the image. If nothing
+    ever wrote it (first frame after power-up) the lane loads RAM contents that are random on silicon (X in simulation)
+    into r3 and the OSR. No pin depends on them, but a gate-level run can pass the X on to a pin (it did, on one mapping
+    of the logic), and 'no pin depends on it' should not rest on that. Later frames hide it: their buffer is already
+    written by earlier ones, so this test is about the first."""
+    c = await new_chip(dut)
+    await setup_tx(c)
+    rx = Eth10Receiver(c, "uo2", "uo3")
+    frame = payload(random.Random(SEED + 12), 60)
+    got = await tx_frame(c, rx, frame)
+    assert got == frame
+    await c.cycles(2000)
+    await c.check_lane_state_known(TX)
+
+
+@cocotb.test()
 async def test_tx_back_to_back(dut):
     """Two queued frames, and a third one: gap between frames at least 9.6 us."""
     c = await new_chip(dut)

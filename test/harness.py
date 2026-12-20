@@ -493,6 +493,26 @@ class Chip:
             waited += 20 + 250
         return out
 
+    def lane_unknown_regs(self, lane):
+        """Names of the lane's state registers (r0..r7, osr, otag, isr, ...) that hold X or Z right now.
+
+        RTL simulation only: a gate-level netlist has no such hierarchy and the check returns []. A firmware that
+        leaves a register or the OSR/ISR loaded from RAM it never wrote has a value that no pin may depend on, but a
+        gate-level run can turn it into an X on a pin depending on how the logic is mapped, so it is kept out of the state.
+        """
+        try:
+            ln = self.dut.user_project.u_core.lanes[lane].u_lane
+            regs = [("r%d" % i, ln.r[i]) for i in range(8)]
+            regs += [(n, getattr(ln, n)) for n in ("osr", "otag", "isr", "icnt", "ocnt", "last_bit", "run_len", "crc",
+                                                    "lr", "flag_z", "flag_c")]
+        except AttributeError:
+            return []
+        return [n for n, h in regs if not h.value.is_resolvable]
+
+    async def check_lane_state_known(self, lane):
+        bad = self.lane_unknown_regs(lane)
+        assert not bad, f"lane {lane} holds X/Z in {bad}: its firmware used RAM it never wrote"
+
     async def check_no_late(self):
         f = await self.read1(R_FAULT)
         assert f == 0, f"FAULT = 0x{f:02X} (late [3:0], host TX overflow [7:4])"
