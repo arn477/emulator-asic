@@ -445,6 +445,8 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
     cyc = set()
     R = {}  # node -> {T: [cost|None, ub, next_finite, next_ub]}
 
+    WAIT_KEY = 0x10000           # pseudo target: a timed wait reached from this anchor
+
     def expand(ent, slist, base):
         for m in slist:
             cm = C[m]
@@ -453,6 +455,8 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
             elif cm == "plain":
                 for T, e in R[m].items():
                     _combine(ent, T, None if e[0] is None else base + e[0], e[1], m)
+            elif m in zsplit:
+                _combine(ent, WAIT_KEY + m[0], base, False, m)   # a wait.t reached from here
 
     for comp in sccs:
         v0 = comp[0]
@@ -516,24 +520,24 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
                               ub=False, ub_path=None, un=False, un_path=None)
         return r
 
-    for s in order:
-        c = C[s]
-        i = get(s[0])
-        if i is None or c == "plain" or (i.kind == "wait" and s not in zsplit):
-            continue
-        if i.kind == "wait":
-            B = period_at.get(s[0], 0) or None
-        else:
-            B = budget_of(s)
-        if B is None:
-            continue
-        x = 1 if i.kind in ("ld", "st") else 0
-        ent = {}
-        if i.kind == "wait":
-            expand(ent, [zsplit[s][0]], 1)    # the `br z` costs one cycle
-        else:
-            expand(ent, S[s], x)
+    # A timed wait consumes the tick that follows its anchor.  Entered before that tick it ends exactly on it;
+    # entered after it (a pending tick) it ends at once and the `@` behind it has the budget of the next tick
+    # only: P - lateness, lateness = how far past the anchor's deadline the wait is entered.
+    wait_late = {}      # wait address -> max lateness over the anchors reaching it
+    wait_ub = {}        # wait address -> path when some anchor reaches it through an unbounded loop
+
+    def run_anchor(s, B, ent):
         for T, e in ent.items():
+            if T >= WAIT_KEY:
+                w = T - WAIT_KEY
+                if e[0] is None:
+                    wait_ub.setdefault(w, chain(s, T, e, 3)[:-1])
+                else:
+                    wait_late[w] = max(wait_late.get(w, 0), -(B - 1 - e[0]))
+                    wait_late[w] = max(wait_late[w], 0)
+                if e[1] and w not in wait_ub:
+                    wait_ub[w] = chain(s, T, e, 3)[:-1]
+                continue
             r = rec(T)
             if e[0] is not None:
                 sl = B - 1 - e[0]
@@ -546,11 +550,49 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
                 r["ub"] = True
                 r["ub_path"] = chain(s, T, e, 3)
 
+    waits = []
+    for s in order:
+        c = C[s]
+        i = get(s[0])
+        if i is None or c == "plain":
+            continue
+        if i.kind == "wait":
+            if s in zsplit:
+                waits.append(s)
+            continue
+        B = budget_of(s)
+        if B is None:
+            continue
+        x = 1 if i.kind in ("ld", "st") else 0
+        ent = {}
+        expand(ent, S[s], x)
+        run_anchor(s, B, ent)
+    # waits feed each other (a wait reached after another's timeout edge): iterate to a fixed point
+    for _ in range(len(waits) + 1):
+        before = (dict(wait_late), dict(wait_ub))
+        for s in waits:
+            P = period_at.get(s[0], 0)
+            if P <= 0:
+                continue
+            ent = {}
+            expand(ent, [zsplit[s][0]], 1)    # the `br z` costs one cycle
+            if s[0] in wait_ub:
+                for T, e in ent.items():
+                    if T < WAIT_KEY:
+                        r = rec(T)
+                        if not r["ub"]:
+                            r["ub"], r["ub_path"] = True, wait_ub[s[0]] + [T]
+                continue
+            run_anchor(s, P - wait_late.get(s[0], 0), ent)
+        if (wait_late, wait_ub) == before:
+            break
+
     starts = [entry]
     for s in order:
         i = get(s[0])
         if i is not None and i.kind == "wait":
             starts.extend([zsplit[s][1]] if s in zsplit else S[s])
+    un_waits = set()
     for m in starts:
         cm = C[m]
         if cm == "leaf":
@@ -559,10 +601,34 @@ def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
                 r["un"], r["un_path"] = True, [m[0]]
         elif cm == "plain":
             for T, e in R[m].items():
+                if T >= WAIT_KEY:
+                    un_waits.add(T - WAIT_KEY)
+                    continue
                 r = rec(T)
                 if not r["un"]:
                     r["un"] = True
                     r["un_path"] = chain(m, T, e, 2 if e[0] is not None else 3)
+        elif m in zsplit:
+            un_waits.add(m[0])
+    # a wait.t that can be entered with no anchor behind it consumes a tick of unknown phase: what follows its
+    # timeout edge (up to the next wait) is unanchored too
+    wsl = {s[0]: s for s in waits}
+    todo = sorted(un_waits)
+    done = set()
+    while todo:
+        w = todo.pop()
+        if w in done or w not in wsl:
+            continue
+        done.add(w)
+        ent = {}
+        expand(ent, [zsplit[wsl[w]][0]], 1)
+        for T, e in ent.items():
+            if T >= WAIT_KEY:
+                todo.append(T - WAIT_KEY)
+                continue
+            r = rec(T)
+            if not r["un"]:
+                r["un"], r["un_path"] = True, [w, T]
 
     entries = []
     for T in sorted(agg):

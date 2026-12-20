@@ -346,6 +346,7 @@ class _Asm:
         self.targets = {}      # addr of jr/ret -> [addresses] (.targets)
         self.code_ptrs = set() # code addresses materialised by lea / li / .word of a label
         self.data_addrs = set()
+        self.word_ptrs = {}    # .word label value -> address of the table entry
         self.label_names = {}
 
     def err(self, st, msg):
@@ -807,6 +808,7 @@ class _Asm:
                 for o, w in zip(self.ops_of(st), ws):
                     if self.refs_label(o):
                         self.code_ptrs.add(w)
+                        self.word_ptrs.setdefault(w, st.addr)
                 self.data_addrs.update(range(st.addr, st.addr + len(ws)))
             elif m == ".byte":
                 bs = []
@@ -860,6 +862,15 @@ def assemble(source, defines=None, filename="<asm>", timing=True):
         ptrs = [x for x in a.code_ptrs if x < len(p.words) and x not in a.data_addrs]
         p.timing, p.assumptions, p.notes, p.warnings = _timing.analyze(
             p.words, a.period_at, line_of, a.targets, ptrs, a.bounds)
+        # A jump table feeding a jr: every code label stored with .word must be covered by some .targets list,
+        # otherwise the proof would miss that destination.
+        if a.targets:
+            covered = {t for ts in a.targets.values() for t in ts}
+            for w, at in sorted(a.word_ptrs.items(), key=lambda kv: kv[1]):
+                if w < len(p.words) and w not in covered:
+                    p.warnings.append((at, "0x%03X (line %s): .word entry points at code 0x%03X that is in no .targets list; "
+                                       "if this table feeds a jr, the timing proof does not cover that destination"
+                                       % (at, line_of.get(at, "?"), w)))
     return p
 
 

@@ -131,36 +131,67 @@ async def test_tx_125k_plus(dut):
     await tx_frames(dut, 125000, 5000, 4, 6)
 
 
-async def back_to_back(dut, baud, ppm=0, ndata=6, max_extra=1.0):
-    """Two 8-byte frames: the second is queued while the first is on the wire (the first one is 100+ bit times long), so the lane prefetches it in the
-    intermission.  Checks the reports, that LATE stays 0 and that the second SOF follows after exactly the
-    3-bit intermission (no extra bit)."""
+async def back_to_back(dut, baud, ppm=0, ndata=6, gap_bits=(-0.1, 0.55), gap_us=None, push2=None):
+    """Two frames with ndata data bytes; the second is queued while the first is on the wire, so the lane
+    prefetches it in the intermission.  Always checked: data, reports, LATE == 0.  Gap (second SOF minus the end of
+    the 3-bit intermission of frame 1):
+    - gap_bits (up to 6 data bytes: header + data fit the 8 FIFO entries, all queued before the intermission): the lone
+      lane starts its SOF one bit time after its `sync 1/1` in idle.  The prefetch pops at most 4 data bytes per tick
+      window (a pop never waits for the host there), so with 5 or 6 data bytes two pops run after the last tick, about
+      33 cycles = 0.55 bit at 1 Mbit/s before the fixed delay is accounted for; the delay is tuned for 0 pops, so the gap is
+      0..0.25 bit for up to 4 data bytes (the SOF is one tick grid step after `sync 1/1`; measured 0.04 at 1M, 0.23 at
+      500k) and 0.12..0.5 bit for 5..6 data bytes (measured 0.50 at 1M and 500k, 0.12 at 125k), so [-0.1, 0.55];
+    - gap_us (7 or 8 data bytes): bytes 7 and 8 reach the FIFO only after the header was popped, the SOF waits for the
+      host port to push them: measured 7.3 us at 1M, 6.0 us at 500k, so a window of 4..10 us;
+    - neither (push2 given): the host timing is the test's, only LATE and the data are checked.
+    push2(c, frame, frame1_us) replaces the push of frame 2."""
     c, node = await setup(dut, baud, ppm)
     frames = [(0x123, bytes(range(1, ndata + 1))), (0x2A5, bytes([0xFF, 0x00, 0x55, 0xAA, 0xFF, 0xFF, 0x0F, 0xF0][:ndata]))]
-    t1 = cocotb.start_soon(node.recv(timeout_us=20000))
+    bits, _ = build_frame_bits(frames[0][0], frames[0][1])
+    expect = len(wire_bits(bits))       # SOF..IFS3 of frame 1, in bit times
+    async def both():           # the receiver is armed for frame 2 as soon as frame 1 is done, whatever the host does
+        a = await node.recv(timeout_us=20000)
+        return a, await node.recv(timeout_us=20000)
+    t1 = cocotb.start_soon(both())
     await c.send(0, host_frame(*frames[0]))
-    await c.send(0, host_frame(*frames[1]))   # queued before the first frame ends (the host port is slow at 1 Mbit/s)
-    f1 = await t1
-    f2 = await node.recv(timeout_us=20000)
+    if push2:
+        await push2(c, host_frame(*frames[1]), expect * 1e6 / baud)
+    else:
+        await c.send(0, host_frame(*frames[1]))   # queued before the first frame ends
+    f1, f2 = await t1
     for f, (cid, data) in zip((f1, f2), frames):
         assert (f.id, f.rtr, f.dlc, f.data) == (cid, False, ndata, data), f
         assert f.acked
     assert await record(c) == [0x10] and await record(c) == [0x10]
-    bits, _ = build_frame_bits(frames[0][0], frames[0][1])
-    expect = len(wire_bits(bits))       # SOF..IFS3 of frame 1, in bit times
-    # the chip drives nothing dominant after its last CRC bit: the next falling edge is the SOF of frame 2
+    # the chip drives nothing dominant after its last CRC bit; search from the end of the ACK delimiter (expect - 10
+    # bits: EOF 7 + IFS 3 follow), so the edge found is the SOF of frame 2 by construction
     first = next(t for t, v in zip(node._t, node._v) if v == 0)
-    second = next(t for t, v in zip(node._t, node._v) if v == 0 and t > first + (expect - 12) * node.bit_ps)
+    second = next(t for t, v in zip(node._t, node._v) if v == 0 and t > first + (expect - 10) * node.bit_ps)
     extra = (second - first) / node.bit_ps - expect
-    dut._log.info("back-to-back at %d baud: SOF to SOF %.2f bits, frame 1 incl. 3-bit intermission %d, extra %.2f"
-                  % (baud, (second - first) / node.bit_ps, expect, extra))
-    assert -0.1 <= extra < max_extra, f"extra {extra:.2f} bit(s) between the frames"
+    dut._log.info("back-to-back at %d baud, %d data bytes: SOF to SOF %.2f bits, frame 1 incl. 3-bit intermission %d, extra %.2f bits = %.1f us"
+                  % (baud, ndata, (second - first) / node.bit_ps, expect, extra, extra * 1e6 / baud))
+    if gap_bits and gap_us is None and push2 is None:
+        assert gap_bits[0] <= extra <= gap_bits[1], f"extra {extra:.2f} bit(s) between the frames"
+    if gap_us:
+        us = extra * 1e6 / baud
+        assert gap_us[0] <= us <= gap_us[1], f"gap {us:.1f} us outside {gap_us}"
     await c.check_no_late()
 
 
 @cocotb.test()
 async def test_back_to_back_1m(dut):
     await back_to_back(dut, 1000000, -5000)
+
+
+@cocotb.test()
+async def test_back_to_back_4_data_bytes_1m(dut):
+    """No data pop is left for after the last tick: the SOF is within 0.25 bit of the 3-bit boundary."""
+    await back_to_back(dut, 1000000, -5000, ndata=4, gap_bits=(-0.1, 0.3))
+
+
+@cocotb.test()
+async def test_back_to_back_4_data_bytes_500k(dut):
+    await back_to_back(dut, 500000, ndata=4, gap_bits=(-0.1, 0.3))
 
 
 @cocotb.test()
@@ -175,13 +206,49 @@ async def test_back_to_back_125k(dut):
 
 @cocotb.test()
 async def test_back_to_back_8_data_bytes_1m(dut):
-    """8 data bytes: the last two are pushed by the host after the header pop; LATE must stay 0 whatever the host does."""
-    await back_to_back(dut, 1000000, -5000, ndata=8, max_extra=1000)
+    """Bytes 7 and 8 are pushed by the host after the header pop."""
+    await back_to_back(dut, 1000000, -5000, ndata=8, gap_us=(4, 10))
 
 
 @cocotb.test()
 async def test_back_to_back_8_data_bytes_500k(dut):
-    await back_to_back(dut, 500000, 0, ndata=8, max_extra=1000)
+    await back_to_back(dut, 500000, 0, ndata=8, gap_us=(4, 10))
+
+
+async def late_bytes(c, frame, frame1_us):
+    """Header + 6 data bytes now, bytes 7 and 8 only after frame 1 and its intermission are over: the final pops wait
+    for the host where no tick is pending."""
+    await c.send(0, frame[:8])
+    await Timer(frame1_us + 15, "us")
+    await c.send(0, frame[8:])
+
+
+@cocotb.test()
+async def test_back_to_back_late_bytes_1m(dut):
+    await back_to_back(dut, 1000000, -5000, ndata=8, push2=late_bytes)
+
+
+@cocotb.test()
+async def test_back_to_back_late_bytes_125k(dut):
+    await back_to_back(dut, 125000, 0, ndata=8, push2=late_bytes)
+
+
+async def drip(c, frame, frame1_us):
+    """The frame arrives one byte at a time over the whole of frame 1, so its burst straddles the intermission."""
+    gap = frame1_us / len(frame)
+    for b in frame:
+        await c.send(0, [b])
+        await Timer(gap, "us")
+
+
+@cocotb.test()
+async def test_back_to_back_drip_fed_1m(dut):
+    await back_to_back(dut, 1000000, -5000, ndata=8, push2=drip)
+
+
+@cocotb.test()
+async def test_back_to_back_drip_fed_125k(dut):
+    await back_to_back(dut, 125000, 0, ndata=8, push2=drip)
 
 
 @cocotb.test()

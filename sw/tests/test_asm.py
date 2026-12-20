@@ -452,6 +452,29 @@ class TimingSoundness(unittest.TestCase):
         self.assertTrue(any(e.kind == "violation" for e in p.timing))
         self.assertEqual(p.warnings, [])
 
+    def test_jump_table_entry_outside_targets(self):
+        src = (".period 8\nsync 8\nlea r1, tab\nld r1, [r1+0]\n.targets h1\njr r1\nh1: halt\nh2: halt\n"
+               "tab: .word h1, h2\n")
+        p, _ = diags(src)
+        self.assertTrue(any("no .targets list" in w for _, w in p.warnings))
+        ok = src.replace(".targets h1", ".targets h1, h2")
+        p, _ = diags(ok)
+        self.assertEqual(p.warnings, [])
+
+    def test_wait_t_entered_after_the_tick(self):
+        # dly 4 > P: the tick after the `@setp` is already pending when `wait.t` starts, so the wait ends at once and
+        # the `@nop` behind it cannot have a full period (found by the property test)
+        src = ".period 3\nsync 1\n@setp d2=0\ndly 4\nwait.t p1\nbr !z, L1\n@nop\nL1: halt\n"
+        p, _ = diags(src)
+        self.assertTrue(any(e.kind == "violation" for e in p.timing))
+        ok = src.replace("dly 4", "dly 1")
+        p, _ = diags(ok)
+        self.assertEqual([e.kind for e in p.timing], ["ok", "ok"])
+
+    def test_wait_t_without_anchor_leaves_next_unanchored(self):
+        p, _ = diags(".period 8\nwait.t p0\nbr !z, L1\n@nop\nL1: halt\n")
+        self.assertTrue(any(e.kind == "unanchored" for e in p.timing))
+
     def test_targets_needs_jr(self):
         with self.assertRaises(AsmError):
             assemble(".targets x\nnop\nx: halt\n")

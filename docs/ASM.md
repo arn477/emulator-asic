@@ -86,11 +86,16 @@ and `unanchored` (reachable without a preceding `sync`/`@`: warnings). Beyond th
 **Warnings** (listed by default, fail under `--strict`): the timing is not proven here.
 - `unbounded` and `unanchored` `@` instructions. A `wait.t` directly followed by `br z` / `br !z` anchors the Z = 1
   (timeout, tick consumed) edge with the current `.period`; the other edge and a plain `wait` end anchoring (the next `@` needs a `sync`).
+  The wait must be entered before the tick it consumes: entered after it (a tick already pending) the wait ends at once and
+  the `@` behind it only has the rest of the period, which the checker subtracts; a `wait.t` with no anchor before it leaves the `@` behind it unanchored.
   A loop without an anchor can be bounded with `.bound N` before its `br`/`djnz`/`jmp`.
 - `jr`, and `ret` after an `mts lr` from a register not saved by `mfs rN, lr`, are indirect. Put `.targets l1, l2, ...` directly
   before them: the checker then follows exactly those labels (the handlers of a `jr` table, for example), so the code behind them
   is checked. Without `.targets` the checker follows every address-taken code label (the value of a `lea`/`li`/`.word` that names a
   code label; for `ret` also every call return address) and warns, because a computed address can reach anything.
+  `.targets` and `.bound` are claims the assembler cannot prove: a wrong list or a too small bound makes the timing proof
+  unsound for that jump or loop. The assembler checks one thing: when a program uses `.targets`, every code label stored with `.word`
+  (a jump table) must be in some `.targets` list, otherwise it warns. Keep the lists in step with the table.
 - A stall-capable `@out` / `@in`. `OUT` (not `stuff`) stalls with an empty shift register; `IN` (not `drop`) stalls on a full RX FIFO when `mode.APUSH` is on.
   `@out` is accepted silently when the checker can count the bits (`pull` / `mts osr` / `br !oe` before it on every path, fewer
   bits used than loaded); when the OSR is loaded on every path but the bits are used in loops, or the automatic pull is on

@@ -389,9 +389,10 @@ class Chip:
         with open(full, encoding="utf-8") as f:
             src = f.read()
         prog = assemble(src, defines=defines, filename=full)
-        bad = [t for t in prog.timing if t.kind == "violation"]
-        assert not bad, f"timing violations in {path}: " + "; ".join(
-            f"line {t.line} slack {t.slack}" for t in bad)
+        # the same gate as `--strict`: negative slack, unanchored / unbounded `@`, indirect jumps without .targets,
+        # stall-capable @out / @in and the other checker warnings all fail
+        bad = prog.timing_diagnostics()
+        assert not bad, f"timing diagnostics in {path}: " + "; ".join(text for _, text in bad)
         await self.load(lane, prog.words, 0, reset=reset)
         return prog
 

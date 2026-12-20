@@ -82,6 +82,7 @@ i_fetch:
         call txdat
         call txdat
         br !p0, rx_start
+        jmp idle                 ; (the fetch may be unfinished: the host has not pushed everything yet)
 i_tx2:
         ldi r0, MODE_TX
         mts mode, r0
@@ -98,20 +99,13 @@ i_tx2:
         out d0, run              ; SOF right after the tick (bit time P-1: the grid is re-based on the tick)
         jmp frame
 join:
-        sync 1/1
-        ctl clr
-        mts crcl, r7
-        mts crch, r7
+        sync 1/1                 ; (the TX state set up above is still in place)
         in i0, run, crc
-        ldi r4, 3
-        li r0, TXB+1
-        st r0, [r7+V_TXP]
         jmp frame
 rx_start:
         ctl clr
         mts crcl, r7
         mts crch, r7
-        mov r4, r7
         sync 1/2
 .period (P*7/8)
         @in i0, run, crc
@@ -381,13 +375,13 @@ t_e:    @in i0
 t_f0:   ld r0, [r7+V_TXRDY]      ; prefetch the next TX frame in the first two intermission bits so that the lane
         cmpi r0, 0               ; can join an SOF at the end of IFS3.  The work is split so that each part fits
         br !z, t_h1              ; between two ticks even at 1 Mbit/s: header now, data bytes after the next tick
-        br !txne, t_h1
         call txhdr
 t_h1:   dly.t 1
         call txdat
 t_nf:   dly.t 1
         call txdat               ; bytes 7 and 8 of a long frame (they were not in the FIFO yet): may wait for the host
-        dly (HALFP-10)
+        dly (HALFP-12)           ; (after the last tick wait nothing consumes a tick before the `sync` in idle, which clears it:
+                                 ; a stall for the host above only delays the SOF and cannot set LATE; the checker stops at that sync)
         call report
         jmp idle
 j2_form: jmp err_form
@@ -483,20 +477,31 @@ rp_p:   psh r0
         ret
 ; ---- TX descriptor fetch ----
 ; Two call-only routines (one link register): txhdr pops the two header bytes and builds the descriptor in TXB; txdat pops
-; up to 6 of the data bytes still pending (a second call takes the rest; TXRDY is set when none are left).  The TX FIFO holds 8
-; entries: header + 6 data bytes can be queued while the previous frame is on the wire, bytes 7 and 8 only after the header
-; has been popped, so the intermission pops 6 right after the header (each part inside one tick interval, also at 1 Mbit/s)
-; and the last two where no tick is pending (they may wait for the host).  r2 and r4 are left alone (the TX report needs
-; them).  From idle both run back to back.
-txhdr:
-        pop r1                   ; ID[10:3]
-        pop r6                   ; ID[2:0] << 5 | RTR << 4 | DLC
+; up to 4 of the data bytes still pending (TXRDY is set when none are left).  The TX FIFO holds 8 entries: header + 6 data
+; bytes can be queued while the previous frame is on the wire, bytes 7 and 8 only after the header has been popped.  The
+; intermission calls txhdr, then txdat after each of the next two ticks (each part fits one tick interval, also at 1 Mbit/s),
+; and txdat once more after the last tick, where it may wait for the host.  In the tick windows every pop is preceded by
+; `br txne` (only this lane pops, so the pop cannot wait): a host that has not pushed its bytes yet leaves the fetch unfinished
+; (V_PFN = 15 after the first header byte, else the number of data bytes still to pop + 1) and idle resumes it, instead of
+; a stalled pop making the next tick late.  r2 and r4 are left alone (the TX report needs them).
+txhdr:                           ; V_PFN: 0 = nothing fetched, 15 = first header byte stored, else data pending
         li r5, TXB
+        ld r3, [r7+V_PFN]
+        tst r3, r3
+        br z, th_0
+        cmpi r3, 15
+        br z, th_2               ; resume: the first header byte is stored
+th_r:   ret
+th_0:   br !txne, th_r
+        pop r1                   ; ID[10:3]  (a pop right after txne cannot wait: only this lane pops)
         st r1, [r5+1]
+        ldi r3, 15
+        st r3, [r7+V_PFN]
+        br !txne, th_r           ; never wait for the host here: a tick may be pending
+th_2:   pop r6                   ; ID[2:0] << 5 | RTR << 4 | DLC
         st r6, [r5+2]            ; the OSR takes ID[2:0] from its top bits, the rest is ignored
-        ldi r0, 15
-        mov r3, r6
-        and r3, r0               ; dlc
+        ldi r3, 15
+        and r3, r6               ; dlc
         shl r0, r3
         ldi r1, 0x10
         and r1, r6
@@ -517,29 +522,27 @@ th_s:   addi r5, 4
         addi r3, 1
         st r3, [r7+V_PFN]
         ret
-txdat:                           ; pops up to 6 of the pending data bytes; TXRDY when none are left
+txdat:                           ; pops up to 4 of the pending data bytes while the FIFO has them; TXRDY when none are left
         ld r3, [r7+V_PFN]
         tst r3, r3
         br z, td_ret
-        ldi r1, 0
-        addi r3, -1              ; n = data bytes pending
         ld r5, [r7+V_PFP]
+        addi r3, -1              ; n = data bytes pending
+        ldi r1, 4
+td_l:   tst r3, r3
         br z, td_end
-        cmpi r3, 7
-        br !c, td_l
-        mov r1, r3               ; more than 6: the rest stays pending
-        addi r1, -6
-        ldi r3, 6
-td_l:   pop r0
+        br !txne, td_end         ; (a pop right after txne cannot wait: only this lane pops)
+        pop r0
         st r0, [r5+0]
         addi r5, 1
-        .bound 5
-        djnz r3, td_l
+        addi r3, -1
+        .bound 3
+        djnz r1, td_l
 td_end: st r5, [r7+V_PFP]
-        tst r1, r1
+        tst r3, r3
         br z, td_ok
-        addi r1, 1
-        st r1, [r7+V_PFN]
+        addi r3, 1
+        st r3, [r7+V_PFN]
         ret
 td_ok:  st r7, [r7+V_PFN]
         ldi r0, 1
@@ -564,7 +567,7 @@ err_rep:
         tst r4, r4
         br z, err_n
         st r7, [r7+V_TXRDY]      ; no retry after an error
-err_n:  mov r4, r7
+err_n:
         ldi r1, MODE_RX
         mts mode, r1
         st r7, [r7+V_LOST]
