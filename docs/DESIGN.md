@@ -206,6 +206,12 @@ Worst-case figures per corner, with the figures of the previous signoff run (505
   `place4062`), because the violating diodes do not exist yet at that point. The router adds them (see above), after every repair
   step, on nets that cannot be known before routing. Only a margin on the logic loads, which is what the reserve is, covers them; the
   alternative is to repair after detailed routing and route again.
+- **Antenna repair rounds.** Detailed routing runs the antenna repair as a loop: check, insert diodes, re-route, until the check is
+  clean or `DRT_ANTENNA_REPAIR_ITERS` rounds have run (LibreLane's default is 3; `src/config.json` sets 8). Rounds run only while
+  violations remain, so a design that converges early is unaffected. The first run of the split `lane.sv` went 43 -> 3 -> 1 violating
+  nets and stopped at the default with one net left (`antenna__violating__nets` 1, Metal2 cumulative area ratio 243.7 against 200
+  on a flop D pin); main's run had converged after one round (43 -> 0). The cap is not a tuning for one net: the repair itself was
+  converging.
 - **Ordering risk.** The reserve buffers are placed before detailed routing, and the detailed router (and, before it, `RepairAntennas`) may
   add diodes and wire afterwards. Nothing re-repairs after that. The guards are the checks on the final layout, all gated by `pd_gate`:
   the post-route STA fanout, slew and cap counts per corner, `antenna__violating__nets`, `antenna__violating__pins` and

@@ -210,6 +210,12 @@
   "MAX_FANOUT_CONSTRAINT": 8,
   "ANTENNA_DIODE_FANOUT_RESERVE": 1,
 
+  "//": "The post-route antenna repair is a loop (check, insert diodes, re-route) that LibreLane stops after",
+  "//": "DRT_ANTENNA_REPAIR_ITERS rounds (default 3) or when the check is clean. The PR that split lane.sv went 43 -> 3 -> 1",
+  "//": "violating nets and ran out of rounds with one left. Rounds only run while violations remain, so a cap of 8 costs",
+  "//": "nothing on a netlist that converges sooner (docs/DESIGN.md section 8).",
+  "DRT_ANTENNA_REPAIR_ITERS": 8,
+
   "//": "The flow's checkers only looked at one corner for setup and none for max slew / max cap (they were",
   "//": "warnings). Fail on a violation in any corner.",
   "SETUP_VIOLATION_CORNERS": ["*"],
