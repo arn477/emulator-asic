@@ -8,37 +8,24 @@ jobs:
   gl_smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      # Same pin as .devcontainer/Dockerfile (IHP-Open-PDK dev branch, carries ihp-sg13cmos5l). Bump deliberately.
-      IHP_PDK_REF: b1dafc43fb0553f475d27e8550d56bda2540f64c
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ env.PYTHON_VERSION }}
       - uses: astral-sh/setup-uv@v7
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       - name: Install Python dependencies (uv.lock)
         run: uv sync --frozen --group test --python "$(which python)"
-      - name: Install standalone Icarus Verilog (cocotb must not use the OSS CAD Suite's vvp wrapper)
-        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: Install standalone Icarus Verilog (same build as the Tiny Tapeout gl_test job)
+        uses: ./.github/actions/setup-iverilog
       - name: Install OSS CAD Suite (Yosys)
-        run: |
-          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
-          tar -xzf /tmp/suite.tgz -C /tmp
+        uses: ./.github/actions/setup-oss-cad
       - name: Fetch the IHP standard-cell views into tools/ihp
-        run: |
-          git clone --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git /tmp/pdk
-          cd /tmp/pdk
-          git sparse-checkout init --cone
-          git sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
-          git checkout "$IHP_PDK_REF"
-          cd "$GITHUB_WORKSPACE"
-          lib=/tmp/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
-          mkdir -p tools/ihp
-          for f in "$lib"/lib/*.lib "$lib"/verilog/*.v; do ln -sf "$f" tools/ihp/; done
-          ls tools/ihp
+        uses: ./.github/actions/setup-ihp-views
       - name: Synthesize
         run: |
           # The suite goes last on PATH so that its bundled Python and vvp do not hide the ones above.

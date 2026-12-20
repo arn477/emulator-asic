@@ -28,9 +28,7 @@ KEYS = ["PYTHON_VERSION", "TT_PYTHON_VERSION", "UV_VERSION", "OSS_CAD_DATE", "OS
 
 # Files that may not be migrated yet. Keep this list empty when possible: every entry is a place where CI can drift
 # from the container unnoticed.
-#   gl_smoke.yaml: owned by the gl-coverage branch (PR #15); convert it to the actions in .github/actions/ when that
-#   merges (versions, setup-iverilog, setup-oss-cad, setup-ihp-views) and delete this entry.
-PENDING_MIGRATION = {".github/workflows/gl_smoke.yaml"}
+PENDING_MIGRATION = set()
 # Where each kind of download is allowed to be spelled out (they read the pins from versions.env).
 OSS_CAD_OWNERS = {".github/actions/setup-oss-cad/action.yml", ".devcontainer/Dockerfile"}
 PDK_OWNERS = {".github/actions/setup-ihp-views/action.yml", ".devcontainer/Dockerfile"}
