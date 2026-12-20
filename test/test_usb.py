@@ -112,7 +112,7 @@ def report(dut, h, name):
 async def test_static(dut):
     """Assembler timing report is clean (every `@` instruction has slack), code size, data region untouched."""
     p = program()
-    bad = [t for t in p.timing if t.kind != "ok" and not t.suppressed]
+    bad = [t for t in p.timing if t.kind != "ok"]
     assert not bad, [(hex(t.addr), t.kind, t.slack) for t in bad]
     assert len(p.words) <= 512
     assert all(w == 0xE000 for w in p.words[RXB:VARS + 14]), "code overlaps the data region"

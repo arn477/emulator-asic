@@ -14,6 +14,11 @@
 ; Identifiers: CAN 2.0 forbids IDs whose 7 most significant bits are all recessive (0x7F0..0x7FF; for 2.0B the base ID).
 ;   This firmware does not check it: it transmits any host-supplied ID and accepts such IDs when received (controllers
 ;   differ; the standard puts the rule on the sender). Hosts must not queue them; sigrok's decoder warns about them.
+; Intermission: the next queued frame is prefetched during the 3 intermission bits, in pieces that fit between two ticks
+;   (also at 1 Mbit/s); a pop in a tick window never waits for the host.  With up to 4 data bytes the SOF follows right
+;   after the 3-bit intermission; with 5 or 6 data bytes two more pops run after the last tick and the SOF can start up to
+;   about 0.5 bit later; with 7 or 8 data bytes (the TX FIFO holds 8) it waits for the host to push the last bytes.  The
+;   intermission is a minimum in CAN, so a later SOF is legal.
 ; FIFO protocol:
 ;   TX FIFO (host -> lane), one frame: id_hi = ID[10:3], b1 = ID[2:0]<<5 | RTR<<4 | DLC, then min(DLC,8) data bytes
 ;     (none if RTR). Push the whole frame in one burst (the lane pops it at once, header + data).
@@ -43,6 +48,8 @@
 .equ V_LOST 9
 .equ V_TXRDY 10
 .equ V_CNT 11
+.equ V_PFN 12            ; data bytes of the fetched frame still to pop, + 1 (0 = none pending)
+.equ V_PFP 13            ; where they go
 .equ TXB 0x1F0
 .equ RXB 0x1E0
 .equ RXD (RXB+7)
@@ -62,6 +69,7 @@ start:
         sete d0=1
         st r7, [r7+V_TXRDY]
         st r7, [r7+V_LOST]
+        st r7, [r7+V_PFN]
         call hunt
 idle:
         mov r4, r7
@@ -75,8 +83,11 @@ i_l:
         br txne, i_fetch
         jmp i_l
 i_fetch:
-        call txfetch
+        call txhdr
+        call txdat
+        call txdat
         br !p0, rx_start
+        jmp idle                 ; (the fetch may be unfinished: the host has not pushed everything yet)
 i_tx2:
         ldi r0, MODE_TX
         mts mode, r0
@@ -93,20 +104,13 @@ i_tx2:
         out d0, run              ; SOF right after the tick (bit time P-1: the grid is re-based on the tick)
         jmp frame
 join:
-        sync 1/1
-        ctl clr
-        mts crcl, r7
-        mts crch, r7
+        sync 1/1                 ; (the TX state set up above is still in place)
         in i0, run, crc
-        ldi r4, 3
-        li r0, TXB+1
-        st r0, [r7+V_TXP]
         jmp frame
 rx_start:
         ctl clr
         mts crcl, r7
         mts crch, r7
-        mov r4, r7
         sync 1/2
 .period (P*7/8)
         @in i0, run, crc
@@ -146,6 +150,8 @@ g_txn:
         mfs r0, cnt              ; run before this bit (needed to repair run after an arbitration loss)
         st r0, [r7+V_CNT]
 .period P
+        br oe, j1_bit            ; never taken while transmitting (txld refills the OSR every 8 bits); makes the
+                                 ; @out below provably stall-free instead of a bit error turning into a late tick
         @out d0, run             ; run step on the intended bit (an `in` run step would see bit == b)
         br bit, g_t1
         dly D1
@@ -371,14 +377,17 @@ t_e:    @in i0
         tst r4, r4
         br z, t_f0
         st r7, [r7+V_TXRDY]      ; own frame finished (acked or not)
-t_f0:   dly.t 1
-        ld r0, [r7+V_TXRDY]      ; prefetch the next TX frame during the intermission so that
-        cmpi r0, 0               ; the lane can join an SOF at the end of IFS3
-        br !z, t_nf
-        br !txne, t_nf
-        call txfetch
+t_f0:   ld r0, [r7+V_TXRDY]      ; prefetch the next TX frame in the first two intermission bits so that the lane
+        cmpi r0, 0               ; can join an SOF at the end of IFS3.  The work is split so that each part fits
+        br !z, t_h1              ; between two ticks even at 1 Mbit/s: header now, data bytes after the next tick
+        call txhdr
+t_h1:   dly.t 1
+        call txdat
 t_nf:   dly.t 1
-        dly (HALFP-4)
+        call txdat               ; bytes 7 and 8 of a long frame (they were not in the FIFO yet): may wait for the host
+        dly (HALFP-12)           ; (a stall for the host in the pops above after the last tick wait cannot set LATE: LATE is set only
+                                 ; when an `@` instruction consumes a pending tick, and the next one is behind idle's `sync 1/1`, which
+                                 ; is not an `@` instruction: it just restarts the tick grid.  The stall only delays the SOF.)
         call report
         jmp idle
 j2_form: jmp err_form
@@ -394,12 +403,11 @@ report:
         psh r0
         st r7, [r7+V_LOST]
 rp1:    tst r4, r4
-        br z, rp_rx
-        st r7, [r7+V_TXRDY]
+        br z, rp_rx              ; (V_TXRDY is not touched: it may hold the prefetched next frame)
         li r0, 0x110
         cmpi r2, 1
         br z, rp_t
-        li r0, 0x111
+        addi r0, 1
 rp_t:   psh r0
         ret
 rp_rx:
@@ -474,65 +482,100 @@ rp_p:   psh r0
         br !z, rp_l
         ret
 ; ---- TX descriptor fetch ----
-txfetch:
-        pop r1
-        pop r2
+; Two call-only routines (one link register): txhdr pops the two header bytes and builds the descriptor in TXB; txdat pops
+; up to 4 of the data bytes still pending (TXRDY is set when none are left).  The TX FIFO holds 8 entries: header + 6 data
+; bytes can be queued while the previous frame is on the wire, bytes 7 and 8 only after the header has been popped.  The
+; intermission calls txhdr, then txdat after each of the next two ticks (each part fits one tick interval, also at 1 Mbit/s),
+; and txdat once more after the last tick, where it may wait for the host.  In the tick windows every pop is preceded by
+; `br txne` (only this lane pops, so the pop cannot wait): a host that has not pushed its bytes yet leaves the fetch unfinished
+; (V_PFN = 15 after the first header byte, else the number of data bytes still to pop + 1) and idle resumes it, instead of
+; a stalled pop making the next tick late.  r2 and r4 are left alone (the TX report needs them).
+txhdr:                           ; V_PFN: 0 = nothing fetched, 15 = first header byte stored, else data pending
         li r5, TXB
-        st r7, [r5+0]
+        ld r3, [r7+V_PFN]
+        tst r3, r3
+        br z, th_0
+        cmpi r3, 15
+        br z, th_2               ; resume: the first header byte is stored
+th_r:   ret
+th_0:   br !txne, th_r
+        pop r1                   ; ID[10:3]  (a pop right after txne cannot wait: only this lane pops)
         st r1, [r5+1]
-        ldi r0, 0xE0
-        mov r3, r2
-        and r3, r0
-        st r3, [r5+2]
-        ldi r0, 15
-        mov r6, r2
-        and r6, r0               ; dlc
-        mov r3, r6
-        shl r3, r3
-        ldi r0, 0x10
-        mov r1, r2
-        and r1, r0
+        ldi r3, 15
+        st r3, [r7+V_PFN]
+th_2:   br !txne, th_r           ; never wait for the host here: a tick may be pending (also when resuming)
+        pop r6                   ; ID[2:0] << 5 | RTR << 4 | DLC
+        st r6, [r5+2]            ; the OSR takes ID[2:0] from its top bits, the rest is ignored
+        ldi r3, 15
+        and r3, r6               ; dlc
+        shl r0, r3
+        ldi r1, 0x10
+        and r1, r6
         shl r1, r1
         shl r1, r1
         shl r1, r1
-        or r3, r1
-        st r3, [r5+3]
+        or r0, r1
+        st r0, [r5+3]
         cmpi r1, 0
-        br !z, tf_done
-        mov r2, r6
-        cmpi r2, 9
-        br !c, tf_n
-        ldi r2, 8
-tf_n:   addi r5, 4
-tf_l:   cmpi r2, 0
-        br z, tf_done
+        br z, th_d
+        ldi r3, 0                ; RTR: no data bytes
+        jmp th_s
+th_d:   cmpi r3, 9
+        br !c, th_s
+        ldi r3, 8
+th_s:   addi r5, 4
+        st r5, [r7+V_PFP]
+        addi r3, 1
+        st r3, [r7+V_PFN]
+        ret
+txdat:                           ; pops up to 4 of the pending data bytes while the FIFO has them; TXRDY when none are left
+        ld r3, [r7+V_PFN]
+        tst r3, r3
+        br z, td_ret
+        cmpi r3, 15
+        br z, td_ret             ; the header is not complete yet: no data bytes to pop
+        ld r5, [r7+V_PFP]
+        addi r3, -1              ; n = data bytes pending
+        ldi r1, 4
+td_l:   tst r3, r3
+        br z, td_end
+        br !txne, td_end         ; (a pop right after txne cannot wait: only this lane pops)
         pop r0
         st r0, [r5+0]
         addi r5, 1
-        addi r2, -1
-        jmp tf_l
-tf_done:
+        addi r3, -1
+        .bound 3
+        djnz r1, td_l
+td_end: st r5, [r7+V_PFP]
+        tst r3, r3
+        br z, td_ok
+        addi r3, 1
+        st r3, [r7+V_PFN]
+        ret
+td_ok:  st r7, [r7+V_PFN]
         ldi r0, 1
         st r0, [r7+V_TXRDY]
-        ret
+td_ret: ret
 ; ---- error exits ----
 err_crc:
-        li r0, 0x130
-        jmp err_rep
+        ldi r0, 0x30
+        jmp err_tag
 err_form:
-        li r0, 0x131
-        jmp err_rep
+        ldi r0, 0x31
+        jmp err_tag
 err_stuff:
-        li r0, 0x132
-        jmp err_rep
+        ldi r0, 0x32
+        jmp err_tag
 err_bit:
-        li r0, 0x133
+        ldi r0, 0x33
+err_tag:
+        ldih r0, 1               ; tag: last byte of the record
 err_rep:
         psh r0
         tst r4, r4
         br z, err_n
         st r7, [r7+V_TXRDY]      ; no retry after an error
-err_n:  mov r4, r7
+err_n:
         ldi r1, MODE_RX
         mts mode, r1
         st r7, [r7+V_LOST]

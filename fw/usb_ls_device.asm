@@ -407,6 +407,7 @@ rs_l:
     jmp setup_ack                ; unknown request: ACK now, STALL in the following stage
 rs_found:
     ld r7, [r2+1]
+    .targets h_getdesc, h_setaddr, h_setcfg, h_getcfg, h_getstat, setup_status, h_setproto, h_getproto, h_getrep
     jr r7
 
 setup_status:

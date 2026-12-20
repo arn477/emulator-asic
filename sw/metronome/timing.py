@@ -33,7 +33,7 @@ class TimingEntry:
     """Result for one `@` instruction.  kind: ok | violation | unbounded | unanchored."""
 
     def __init__(self, addr, line, kind, slack, path, budget=None, anchor=None,
-                 suppressed=False, lines=None):
+                 lines=None):
         self.addr = addr
         self.line = line
         self.kind = kind
@@ -41,7 +41,6 @@ class TimingEntry:
         self.path = path
         self.budget = budget
         self.anchor = anchor
-        self.suppressed = suppressed
         self.lines = lines or {}
 
     def path_text(self):
@@ -108,17 +107,28 @@ def _tarjan(nodes, succs):
     return out
 
 
-def analyze(words, period_at, slack_ok, line_of):
-    """Returns (entries, assumptions, notes).
+def analyze(words, period_at, line_of, targets=None, code_ptrs=(), bounds=None):
+    """Returns (entries, assumptions, notes, warnings).
 
-    period_at: addr -> `.period` in force; slack_ok: set of addrs; line_of: addr -> source line.
+    period_at: addr -> `.period` in force; line_of: addr -> source line.
+    targets: addr of a `jr`/`ret` -> list of addresses it may reach (`.targets`).
+    code_ptrs: addresses of code labels whose value is materialised (lea/li/.word), the
+    fallback destination set of an unannotated `jr` or `ret` through an untracked `lr`.
+    warnings: [(addr, text)] problems that leave the timing unproven (indirect jumps without
+    `.targets`, possible OUT/IN stalls, `.period` differing from the PERIOD register).
+    bounds: addr of a br/djnz/jmp -> N (`.bound N`): its taken edge is followed at most N times
+    between two anchors.
     """
     n = len(words)
     if n == 0:
-        return [], [], []
+        return [], [], [], []
     ins = [decode(w) for w in words]
     assumptions = []
     notes = []
+    warnings = []
+    targets = targets or {}
+    bounds = bounds or {}
+    ptrs = sorted({p & (NWORDS - 1) for p in code_ptrs})
 
     def get(a):
         return ins[a] if a < n else None
@@ -143,6 +153,32 @@ def analyze(words, period_at, slack_ok, line_of):
     # (None = never set, ANY = unknown, e.g. from an untracked `mts lr`); saved is a tuple of
     # (reg, lr value) for registers holding a copy made by `mfs rN, lr`.
     def succ(st):
+        a, lr, sv, ctr = st
+        i = get(a)
+        base = succ0((a, lr, sv))
+        if i is None:
+            return []
+        if i.at or i.kind in ("sync", "wait"):
+            return [t + ((),) for t in base]
+        N = bounds.get(a)
+        if N is None or i.kind not in ("br", "djnz", "jmp"):
+            return [t + (ctr,) for t in base]
+        nxt = (a + 1) & (NWORDS - 1)
+        tgt = i.f["addr"] if i.kind == "jmp" else (a + i.f["off"]) & (NWORDS - 1)
+        res = []
+        for t in base:
+            if t[0] == tgt and (i.kind == "jmp" or tgt != nxt):
+                c = dict(ctr).get(a, 0)
+                if c >= N:
+                    continue
+                d = dict(ctr)
+                d[a] = c + 1
+                res.append(t + (tuple(sorted(d.items())),))
+            else:
+                res.append(t + (ctr,))
+        return res
+
+    def succ0(st):
         a, lr, sv = st
         i = get(a)
         if i is None:
@@ -168,10 +204,12 @@ def analyze(words, period_at, slack_ok, line_of):
         if k == "call":
             return [(i.f["addr"], nxt, sv)]
         if k == "ret":
+            if lr == ANY:
+                tg = targets.get(a)
+                dest = tg if tg is not None else sorted(set(call_rets) | set(ptrs))
+                return [(r, lr, sv) for r in dest]
             if lr is None:
                 return []
-            if lr == ANY:
-                return [(r, lr, sv) for r in call_rets]
             return [(lr, lr, sv)]
         if k == "mts" and i.f["sreg"] == 7:
             r = i.f["r"]
@@ -181,7 +219,8 @@ def analyze(words, period_at, slack_ok, line_of):
                     nl = v
             return [(nxt, nl, sv)]
         if k == "jr":
-            return []
+            tg = targets.get(a)
+            return [(t, lr, sv) for t in (tg if tg is not None else ptrs)]
         if k == "ctl" and i.f["arg"] & 0x80:
             return []
         return [(nxt, lr, nsv)]
@@ -196,7 +235,7 @@ def analyze(words, period_at, slack_ok, line_of):
             return "stop"
         return "plain"
 
-    entry = (0, None, ())
+    entry = (0, None, (), ())
     S = {}
     C = {}
     order = [entry]
@@ -212,9 +251,33 @@ def analyze(words, period_at, slack_ok, line_of):
                 seen.add(t)
                 order.append(t)
         if len(order) > STATE_LIMIT:
-            return [], [], ["timing analysis abandoned: more than %d (pc, lr) contexts" % STATE_LIMIT]
+            return [], [], ["timing analysis abandoned: more than %d (pc, lr) contexts" % STATE_LIMIT], [
+                (0, "timing analysis abandoned: more than %d (pc, lr) contexts; nothing proven" % STATE_LIMIT)]
+
+    # `wait.t` immediately followed by `br z` / `br !z`: on the Z = 1 (timeout) edge the wait has
+    # consumed a tick, so that edge is anchored; the Z = 0 edge (condition true) is not.
+    zsplit = {}
+    for s in order:
+        i = get(s[0])
+        if i is None or i.kind != "wait" or i.at or not i.f["t"] or len(S[s]) != 1:
+            continue
+        m = S[s][0]
+        j = get(m[0])
+        if j is None or j.kind != "br" or j.f["cond"] not in (1, 17) or j.at:
+            continue
+        tgt = (m[0] + j.f["off"]) & (NWORDS - 1)
+        nxt = (m[0] + 1) & (NWORDS - 1)
+        if tgt == nxt or len(S[m]) != 2:
+            continue
+        taken = [t for t in S[m] if t[0] == tgt][0]
+        fall = [t for t in S[m] if t[0] == nxt][0]
+        zsplit[s] = (taken, fall) if j.f["cond"] == 1 else (fall, taken)
 
     # assumptions / notes
+    for a, nb in sorted(bounds.items()):
+        if any(s[0] == a for s in order):
+            assumptions.append("0x%03X (line %s): loop assumed to take its branch at most %d time(s) between "
+                               "two anchors (.bound)" % (a, line_of.get(a, "?"), nb))
     seen_addr = set()
     for s in order:
         a = s[0]
@@ -227,10 +290,153 @@ def analyze(words, period_at, slack_ok, line_of):
                                % (a, line_of.get(a, "?"), i.kind))
         elif i.kind == "jr":
             seen_addr.add(a)
-            notes.append("0x%03X (line %s): indirect jump (jr) not followed" % (a, line_of.get(a, "?")))
+            loc = "0x%03X (line %s)" % (a, line_of.get(a, "?"))
+            if a in targets:
+                notes.append("%s: indirect jump (jr) followed to its .targets (%d)" % (loc, len(targets[a])))
+            else:
+                warnings.append((a, "%s: indirect jump (jr) without .targets; assuming it may reach any "
+                                 "address-taken code label (%d) -- unsound if the address is computed" % (loc, len(ptrs))))
+        elif i.kind == "ret" and s[1] == ANY and a not in seen_addr:
+            seen_addr.add(a)
+            if a not in targets:
+                warnings.append((a, "0x%03X (line %s): ret through an untracked lr (mts lr from a register not "
+                                 "saved with mfs); assuming any call return address or address-taken label "
+                                 "-- add .targets" % (a, line_of.get(a, "?"))))
         elif i.kind == "ret" and s[1] is None:
             seen_addr.add(a)
             notes.append("0x%03X (line %s): ret with no matching call not followed" % (a, line_of.get(a, "?")))
+
+    # ---- forward data flow over the same states: register constants, whether the output shift
+    # register is known to hold bits (oc = guaranteed lower bound of ocnt), whether the automatic
+    # pull is on (ap) and the constant last written to PERIOD (per; "U" = never written).
+    def transfer(s, f):
+        regs, oc, ap, per, ld, trk = f
+        i = get(s[0])
+        if i is None:
+            return f
+        k = i.kind
+        w = writes(i)
+        if w is not None:
+            regs = list(regs)
+            old = regs[w]
+            new = None
+            if k == "ldi":
+                new = i.f["imm"]
+            elif k == "ldih":
+                new = None if old is None else (old & 0xFF) | (i.f["imm"] << 8)
+            elif k == "addi":
+                new = None if old is None else (old + i.f["imm"]) & 0xFFFF
+            elif k == "djnz":
+                new = None if old is None else (old - 1) & 0xFFFF
+            elif k == "alu":
+                fn, rs = i.f["fn"], regs[i.f["rs"]]
+                if fn == 0:
+                    new = rs
+                elif old is not None and rs is not None and fn <= 5:
+                    new = (None, old + rs, old - rs, old & rs, old | rs, old ^ rs)[fn] & 0xFFFF
+            regs[w] = new
+            regs = tuple(regs)
+        elif k == "pull":
+            oc = 8
+            ld = True
+        elif k == "out" and i.f["w"] != 3:
+            oc = max(oc - (1, 2, 4)[i.f["w"]], 0)
+        elif k == "mts":
+            v = regs[i.f["r"]]
+            sr = i.f["sreg"]
+            if sr == 0:
+                per = v
+            elif sr == 2:
+                ap = v is not None and bool(v & 2)
+                trk = v is not None and bool(v & 8)
+            elif sr == 8:
+                oc = 8
+                ld = True
+            elif sr == 12:
+                oc = (v & 15) if v is not None else 0
+                ld = ld or oc > 0
+        return (regs, oc, ap, per, ld, trk)
+
+    def refine(s, t, f):
+        i = get(s[0])
+        if i is not None and i.kind == "br" and (i.f["cond"] & 15) == 11:
+            tgt = (s[0] + i.f["off"]) & (NWORDS - 1)
+            nxt = (s[0] + 1) & (NWORDS - 1)
+            if tgt != nxt:
+                # on the "not out of data" edge the shifter holds bits (or is refilled this cycle)
+                oe_false = tgt if i.f["cond"] & 16 else nxt
+                if t[0] == oe_false:
+                    return (f[0], max(f[1], 1), f[2], f[3], True, f[5])
+        return f
+
+    def join(a, b):
+        return (tuple(x if x == y else None for x, y in zip(a[0], b[0])), min(a[1], b[1]),
+                a[2] and b[2], a[3] if a[3] == b[3] else None, a[4] and b[4], a[5] and b[5])
+
+    F = {entry: ((None,) * 8, 0, False, "U", False, False)}
+    work = [entry]
+    while work:
+        s = work.pop()
+        out = transfer(s, F[s])
+        for t in S[s]:
+            ef = refine(s, t, out)
+            old = F.get(t)
+            new = ef if old is None else join(old, ef)
+            if new != old:
+                F[t] = new
+                work.append(t)
+
+    apush = False
+    for s in order:
+        i = get(s[0])
+        if i is not None and i.kind == "mts" and i.f["sreg"] == 2:
+            v = F[s][0][i.f["r"]]
+            if v is None or v & 4:
+                apush = True
+    bad_out, ap_out, ld_out, bad_per, note_per, F_trk = {}, set(), set(), {}, {}, {}
+    for s in order:
+        a = s[0]
+        i = get(a)
+        if i is None or period_at.get(a, 0) <= 0:
+            continue
+        regs, oc, ap, per, ld, trk = F[s]
+        loc = "0x%03X (line %s)" % (a, line_of.get(a, "?"))
+        if i.at and i.kind == "out" and i.f["w"] != 3:
+            if oc < 1:
+                if ap:
+                    ap_out.add(a)
+                elif ld:
+                    ld_out.add(a)
+                else:
+                    bad_out[a] = loc
+        if i.at and i.kind == "in" and i.f["w"] != 3 and apush and a not in seen_addr:
+            seen_addr.add(a)
+            assumptions.append("%s: @in assumed not to stall on a full RX FIFO (mode.APUSH may be set)" % loc)
+        if (i.at or i.kind == "sync") and isinstance(per, int) and per != period_at[a]:
+            F_trk[a] = F_trk.get(a, True) and trk
+            if per > period_at[a]:
+                note_per[a] = (loc, per)     # .period below PERIOD: the checker is pessimistic (TRACK: expected)
+            else:
+                bad_per[a] = (loc, per)
+    for a, loc in sorted(bad_out.items()):
+        warnings.append((a, "%s: @out may stall: the output shift register can be empty here (no pull, "
+                         "mts osr or automatic pull on every path, and no preceding `br !oe`); a stall "
+                         "issues it late" % loc))
+    for a in sorted(ld_out - set(bad_out)):
+        if a not in ap_out:
+            assumptions.append("0x%03X (line %s): @out assumed not to stall: the output shift register was loaded "
+                               "(pull / mts osr / br !oe) on every path, but the bit count is not tracked here"
+                               % (a, line_of.get(a, "?")))
+    for a, (loc, per) in sorted(note_per.items()):
+        if a not in bad_per:
+            notes.append("%s: .period %d is below PERIOD = %d%s; the checker uses the shorter budget"
+                         % (loc, period_at[a], per, " (TRACK on every path: expected)" if F_trk.get(a) else ""))
+    for a in sorted(ap_out - set(bad_out)):
+        assumptions.append("0x%03X (line %s): @out assumed not to stall: relies on the automatic pull "
+                           "finding data in the TX FIFO" % (a, line_of.get(a, "?")))
+    for a, (loc, per) in sorted(bad_per.items()):
+        warnings.append((a, "%s: .period is %d but the program has written PERIOD = %d on every path here; "
+                         "the checker's budgets are for .period" % (loc, period_at[a], per)))
 
     # plain graph
     plain = [s for s in order if C[s] == "plain"]
@@ -238,6 +444,8 @@ def analyze(words, period_at, slack_ok, line_of):
     sccs = _tarjan(plain, PS)
     cyc = set()
     R = {}  # node -> {T: [cost|None, ub, next_finite, next_ub]}
+
+    WAIT_KEY = 0x10000           # pseudo target: a timed wait reached from this anchor
 
     def expand(ent, slist, base):
         for m in slist:
@@ -247,6 +455,8 @@ def analyze(words, period_at, slack_ok, line_of):
             elif cm == "plain":
                 for T, e in R[m].items():
                     _combine(ent, T, None if e[0] is None else base + e[0], e[1], m)
+            elif m in zsplit:
+                _combine(ent, WAIT_KEY + m[0], base, False, m)   # a wait.t reached from here
 
     for comp in sccs:
         v0 = comp[0]
@@ -310,18 +520,24 @@ def analyze(words, period_at, slack_ok, line_of):
                               ub=False, ub_path=None, un=False, un_path=None)
         return r
 
-    for s in order:
-        c = C[s]
-        i = get(s[0])
-        if i is None or c == "plain" or i.kind == "wait":
-            continue
-        B = budget_of(s)
-        if B is None:
-            continue
-        x = 1 if i.kind in ("ld", "st") else 0
-        ent = {}
-        expand(ent, S[s], x)
+    # A timed wait consumes the tick that follows its anchor.  Entered before that tick it ends exactly on it;
+    # entered after it (a pending tick) it ends at once and the `@` behind it has the budget of the next tick
+    # only: P - lateness, lateness = how far past the anchor's deadline the wait is entered.
+    wait_late = {}      # wait address -> max lateness over the anchors reaching it
+    wait_ub = {}        # wait address -> path when some anchor reaches it through an unbounded loop
+
+    def run_anchor(s, B, ent):
         for T, e in ent.items():
+            if T >= WAIT_KEY:
+                w = T - WAIT_KEY
+                if e[0] is None:
+                    wait_ub.setdefault(w, chain(s, T, e, 3)[:-1])
+                else:
+                    wait_late[w] = max(wait_late.get(w, 0), -(B - 1 - e[0]))
+                    wait_late[w] = max(wait_late[w], 0)
+                if e[1] and w not in wait_ub:
+                    wait_ub[w] = chain(s, T, e, 3)[:-1]
+                continue
             r = rec(T)
             if e[0] is not None:
                 sl = B - 1 - e[0]
@@ -334,11 +550,57 @@ def analyze(words, period_at, slack_ok, line_of):
                 r["ub"] = True
                 r["ub_path"] = chain(s, T, e, 3)
 
+    waits = []
+    for s in order:
+        c = C[s]
+        i = get(s[0])
+        if i is None or c == "plain":
+            continue
+        if i.kind == "wait":
+            if s in zsplit:
+                waits.append(s)
+            continue
+        B = budget_of(s)
+        if B is None:
+            continue
+        x = 1 if i.kind in ("ld", "st") else 0
+        ent = {}
+        expand(ent, S[s], x)
+        run_anchor(s, B, ent)
+    # Waits feed each other (also around a loop: every pass of a loop that takes more than a period adds to the lateness).
+    # Iterate to a fixed point.  Lateness only grows and a wait whose lateness reaches the period has lost its phase (the
+    # single pending bit saturates, ticks are skipped): what follows it is unanchored, so lateness is capped by P and the
+    # iteration terminates.
+    lost = set()
+    while True:
+        before = (dict(wait_late), dict(wait_ub), set(lost))
+        for s in waits:
+            w = s[0]
+            P = period_at.get(w, 0)
+            if P <= 0 or w in lost:
+                continue
+            if wait_late.get(w, 0) >= P:
+                lost.add(w)
+                continue
+            ent = {}
+            expand(ent, [zsplit[s][0]], 1)    # the `br z` costs one cycle
+            if w in wait_ub:
+                for T, e in ent.items():
+                    if T < WAIT_KEY:
+                        r = rec(T)
+                        if not r["ub"]:
+                            r["ub"], r["ub_path"] = True, wait_ub[w] + [T]
+                continue
+            run_anchor(s, P - wait_late.get(w, 0), ent)
+        if (wait_late, wait_ub, lost) == before:
+            break
+
     starts = [entry]
     for s in order:
         i = get(s[0])
         if i is not None and i.kind == "wait":
-            starts.extend(S[s])
+            starts.extend([zsplit[s][1]] if s in zsplit else S[s])
+    un_waits = set(lost)
     for m in starts:
         cm = C[m]
         if cm == "leaf":
@@ -347,10 +609,34 @@ def analyze(words, period_at, slack_ok, line_of):
                 r["un"], r["un_path"] = True, [m[0]]
         elif cm == "plain":
             for T, e in R[m].items():
+                if T >= WAIT_KEY:
+                    un_waits.add(T - WAIT_KEY)
+                    continue
                 r = rec(T)
                 if not r["un"]:
                     r["un"] = True
                     r["un_path"] = chain(m, T, e, 2 if e[0] is not None else 3)
+        elif m in zsplit:
+            un_waits.add(m[0])
+    # a wait.t that can be entered with no anchor behind it consumes a tick of unknown phase: what follows its
+    # timeout edge (up to the next wait) is unanchored too
+    wsl = {s[0]: s for s in waits}
+    todo = sorted(un_waits)
+    done = set()
+    while todo:
+        w = todo.pop()
+        if w in done or w not in wsl:
+            continue
+        done.add(w)
+        ent = {}
+        expand(ent, [zsplit[wsl[w]][0]], 1)
+        for T, e in ent.items():
+            if T >= WAIT_KEY:
+                todo.append(T - WAIT_KEY)
+                continue
+            r = rec(T)
+            if not r["un"]:
+                r["un"], r["un_path"] = True, [w, T]
 
     entries = []
     for T in sorted(agg):
@@ -374,8 +660,8 @@ def analyze(words, period_at, slack_ok, line_of):
             path = [T]
         entries.append(TimingEntry(
             T, line_of.get(T), kind, r["slack"], path, r["budget"], r["anchor"],
-            T in slack_ok, line_of))
-    return entries, assumptions, notes
+            line_of))
+    return entries, assumptions, notes, warnings
 
 
 def _combine(ent, T, cost, ub, m):
