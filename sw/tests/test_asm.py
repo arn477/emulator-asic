@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from metronome.asm import assemble, AsmError, assemble_line  # noqa: E402
+from metronome.asm import main as asm_main  # noqa: E402
 from metronome.disasm import disassemble  # noqa: E402
 from metronome import isa  # noqa: E402
 
@@ -374,7 +375,7 @@ class Timing(unittest.TestCase):
         self.assertEqual(t[0].kind, "unanchored")
 
     def test_unbounded_loop(self):
-        p, t = timing_of(".period 10\nsync 10\nspin: br !p0, spin\n@out d0\nhalt\n")
+        p, t = timing_of(".period 10\nsync 10\nspin: br !p0, spin\n@setp d0=1\nhalt\n")
         self.assertEqual(t[2].kind, "unbounded")
         self.assertEqual(sum(1 for s, _ in p.timing_diagnostics() if s == "warning"), 1)
 
@@ -387,7 +388,7 @@ class Timing(unittest.TestCase):
         self.assertEqual(t, {})
 
     def test_slack_ok(self):
-        p, t = timing_of(".period 4\nsync 4\nnop\nnop\nnop\nnop\n.slack_ok\n@out d0\nhalt\n")
+        p, t = timing_of(".period 4\nsync 4\nnop\nnop\nnop\nnop\n.slack_ok\n@setp d0=1\nhalt\n")
         self.assertEqual(t[5].kind, "violation")
         self.assertTrue(t[5].suppressed)
         self.assertEqual(p.timing_diagnostics(), [])
@@ -432,6 +433,145 @@ class Timing(unittest.TestCase):
         dt = time.time() - t0
         self.assertGreater(len(p.words), 500)
         self.assertLess(dt, 1.0)
+
+
+def diags(src, kind=None, **kw):
+    p = assemble(src, **kw)
+    return p, [t for s, t in p.timing_diagnostics() if kind is None or s == kind]
+
+
+class TimingSoundness(unittest.TestCase):
+    """Indirect control flow, stalls, strictness, period cross-check, branch ranges."""
+
+    NOPS9 = "nop\n" * 9
+
+    def test_jr_target_is_checked(self):
+        src = ".period 8\nsync 8\nlea r1, h\njr r1\n.org 100\nh: " + self.NOPS9 + "@setp d0=1\nhalt\n"
+        p, _ = diags(src)
+        self.assertTrue(any(e.kind == "violation" for e in p.timing))
+        self.assertTrue(any("without .targets" in w for _, w in p.warnings))
+
+    def test_jr_targets_directive(self):
+        src = (".period 8\nsync 8\nlea r1, h\n.targets h\njr r1\n.org 100\nh: " + self.NOPS9 +
+               "@setp d0=1\nhalt\n")
+        p, _ = diags(src)
+        self.assertTrue(any(e.kind == "violation" for e in p.timing))
+        self.assertEqual(p.warnings, [])
+
+    def test_targets_needs_jr(self):
+        with self.assertRaises(AsmError):
+            assemble(".targets x\nnop\nx: halt\n")
+
+    def test_ret_through_untracked_lr(self):
+        src = (".period 8\nsync 8\nlea r1, h\nmts lr, r1\nret\n.org 100\nh: " + self.NOPS9 +
+               "@setp d0=1\nhalt\n")
+        p, _ = diags(src)
+        self.assertTrue(any(e.kind == "violation" for e in p.timing))
+        self.assertTrue(any("untracked lr" in w for _, w in p.warnings))
+
+    def test_out_after_nothing_warns(self):
+        p, w = diags(".period 8\nsync 8\n@nop\n@out d0\nhalt\n", "warning")
+        self.assertEqual(len([x for x in w if "may stall" in x]), 1)
+
+    def test_out_safe_patterns(self):
+        for pre in ("pull\n", "ldi r0, 1\nmts osr, r0\n", "ldi r0, 2\nmts mode, r0\n"):
+            p, w = diags(".period 8\n" + pre + "sync 8\n@out d0\nhalt\n", "warning")
+            self.assertEqual(w, [], pre)
+        # br !oe proves the OSR is not empty on that edge
+        p, w = diags(".period 8\nsync 8\nbr oe, end\n@out d0\nend: halt\n", "warning")
+        self.assertEqual(w, [])
+        # ... and a stall is possible again once the bits are used up
+        p, w = diags(".period 8\npull\nsync 8\n" + "@out d0\n" * 9 + "halt\n", "warning")
+        self.assertEqual(w, [])      # loaded on every path: bit count only an assumption
+        self.assertTrue(any("bit count" in a for a in p.assumptions))
+
+    def test_out_no_stall_directive(self):
+        p, w = diags(".period 8\nsync 8\n.no_stall\n@out d0\nhalt\n", "warning")
+        self.assertEqual(w, [])
+        self.assertTrue(any("no_stall" in a for a in p.assumptions))
+
+    def test_in_with_apush(self):
+        p, _ = diags(".period 8\nldi r0, 4\nmts mode, r0\nsync 8\n@in i0\nhalt\n")
+        self.assertTrue(any("full RX FIFO" in a for a in p.assumptions))
+        p, _ = diags(".period 8\nldi r0, 2\nmts mode, r0\nsync 8\n@in i0\nhalt\n")
+        self.assertFalse(any("full RX FIFO" in a for a in p.assumptions))
+
+    def test_period_mismatch(self):
+        src = ".period 10\nldi r0, 12\nmts period, r0\nsync 10\n@setp d0=1\nhalt\n"
+        p, w = diags(src, "warning")
+        self.assertEqual(len([x for x in w if "PERIOD = 12" in x]), 0)    # .period < PERIOD is pessimistic
+        self.assertTrue(any("PERIOD = 12" in n for n in p.notes))
+        src = ".period 12\nldi r0, 10\nmts period, r0\nsync 12\n@setp d0=1\nhalt\n"
+        p, w = diags(src, "warning")
+        self.assertEqual(len([x for x in w if "PERIOD = 10" in x]), 2)     # sync and @setp
+        src = ".period 10\nldi r0, 10\nmts period, r0\nsync 10\n@setp d0=1\nhalt\n"
+        p, w = diags(src, "warning")
+        self.assertEqual(w, [])
+
+    def test_bound(self):
+        base = ".period 20\nsync 20\n@nop\nldi r0, 3\nl: nop\naddi r0, -1\n%sbr !z, l\n@nop\nhalt\n"
+        p, w = diags(base % "", "warning")
+        self.assertTrue(any("loop with no anchor" in x for x in w))
+        p, w = diags(base % ".bound 3\n", "warning")
+        self.assertFalse(any("loop with no anchor" in x for x in w))
+        # 4 body executions x 3 cycles + ... ; a bound that is too large becomes a violation
+        p, _ = diags(base % ".bound 9\n")
+        self.assertTrue(any(e.kind == "violation" for e in p.timing))
+
+    def test_wait_t_timeout_edge_is_anchored(self):
+        src = (".period 10\nsync 10\nwait.t p0\nbr !z, got\n@setp d0=1\nhalt\ngot: @setp d0=0\nhalt\n")
+        p, t = timing_of(src)
+        self.assertEqual(t[3].kind, "ok")           # Z = 1: the wait consumed a tick
+        self.assertEqual(t[3].slack, 10 - 1 - 1)
+        self.assertEqual(t[5].kind, "unanchored")   # condition true: nothing consumed
+
+    def test_branch_target_range(self):
+        with self.assertRaises(AsmError):
+            assemble("br al, 517\n")
+        with self.assertRaises(AsmError):
+            assemble("t: djnz r0, t+512\n")
+
+    def test_cli_exit_codes(self):
+        import contextlib
+        import io
+        import tempfile
+        src = ".period 8\nsync 8\n@nop\n@out d0\nhalt\n"            # warning only
+        bad = ".period 4\nsync 4\n" + "nop\n" * 6 + "@setp d0=1\nhalt\n"  # error
+        with tempfile.TemporaryDirectory() as d:
+            ws, bs, out = [os.path.join(d, n) for n in ("w.asm", "b.asm", "o.hex")]
+            with open(ws, "w") as f:
+                f.write(src)
+            with open(bs, "w") as f:
+                f.write(bad)
+
+            def run(*a):
+                e = io.StringIO()
+                with contextlib.redirect_stderr(e), contextlib.redirect_stdout(io.StringIO()):
+                    rc = asm_main(list(a))
+                return rc, e.getvalue()
+            rc, err = run(ws, "-o", out)
+            self.assertEqual(rc, 0)
+            self.assertIn("may stall", err)
+            self.assertIn("timing not proven", err)
+            self.assertEqual(run(ws, "-o", out, "--strict")[0], 1)
+            os.remove(out)
+            self.assertEqual(run(bs, "-o", out)[0], 1)
+            self.assertFalse(os.path.exists(out))
+            rc, err = run(bs, "-o", out, "--force")
+            self.assertEqual(rc, 0)
+            self.assertIn("--force", err)
+            self.assertTrue(os.path.exists(out))
+            self.assertEqual(run(os.path.join(d, "missing.asm"))[0], 2)
+
+    def test_all_firmware_is_clean_under_strict(self):
+        import glob
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "fw")
+        files = sorted(glob.glob(os.path.join(root, "*.asm")))
+        self.assertGreaterEqual(len(files), 22)
+        for f in files:
+            with open(f, encoding="utf-8") as fh:
+                p = assemble(fh.read(), filename=f)
+            self.assertEqual(p.timing_diagnostics(), [], f)
 
 
 if __name__ == "__main__":

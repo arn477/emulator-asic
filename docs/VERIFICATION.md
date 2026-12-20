@@ -297,7 +297,7 @@ These checks still share the stimulus with the tests and do not replace a test a
 - **The `@` guarantee is conditional** (assumptions 4 to 6 above). For a fractional period, with `TRACK` on, after a
   `WAIT.T` timeout or a write to the timer registers, `LATE == 0` is not proved to mean "on the grid". ISA.md states the
   guarantee without these conditions.
-- **FIFO stalls are outside the static timing check** (assembler assumption lists) and `lane_latek` is bounded to 24 cycles.
+- **FIFO stalls are outside the static timing check** (they are listed as assumptions in the assembler's output; `.bound` and `.no_stall` are author assertions; the checker's soundness is tested against the golden model on random programs in `sw/tests/test_timing_soundness.py`, not proved) and `lane_latek` is bounded to 24 cycles.
 - **Four unrelated protocols running at once on the four lanes** have not been tested together.
 - **Reset and clock domain behaviour, power, the I/O pad behaviour of open-drain pins and metastability** of the two-flop
   input synchroniser are not simulated or analysed beyond the RTL.

@@ -20,7 +20,7 @@ idea and changes these things.
 | Feature | How it works here |
 |---|---|
 | Deadlines in the ISA | Any instruction can carry an `@` prefix (the `S` bit). An `@` instruction issues only on a tick of the lane's timer. If the program arrives after the tick, the instruction still issues, one tick late, and the sticky `LATE` flag is set. The host reads `LATE` from `FAULT` (0x04). |
-| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. A firmware that assembles without a violation, runs with `LATE == 0`, and has no FIFO stalls, is on its grid. |
+| Static timing check | The assembler walks the control-flow graph and reports, for every `@` instruction, the worst-case slack between it and the previous anchor (`sync` or another `@`). Negative slack is an error. Indirect jumps need `.targets`, stall-capable `@out`/`@in` are flagged, and every assumption is listed. A firmware that assembles without a violation or warning, runs with `LATE == 0`, and has no FIFO stalls, is on its grid. |
 | Every instruction is one cycle | Instructions execute straight from the SRAM output, and the next fetch happens in the issue cycle, so taken branches cost nothing. Exceptions: `LD`/`ST` take two cycles, `DLY n` takes `max(n,1)` cycles, and instructions that wait (`WAIT`, `PULL`, `POP`, `PUSH`, `PSH`, `OUT`/`IN` on an empty/full shifter or FIFO) stall until their condition holds. The first instruction after a lane starts is preceded by one `FETCH` cycle. |
 | Fractional timer | Tick period is a 16-bit cycle count plus an 8-bit fraction (1/256 cycle). A UART at 115200 baud from a 60 MHz clock is `PERIOD=520, FRAC=213` and the long-term bit time is exact. |
 | Clock recovery | With `MODE.TRACK` the timer is re-centred (half a period) on every edge of `in0`. This is a one-bit clock recovery loop in hardware. Used by the UART, USB, CAN and Ethernet receivers. |
@@ -88,8 +88,9 @@ under `tools/`. The Linux path (devcontainer and CI) is the one that is exercise
 py -m metronome.asm fw/uart_tx.asm --timing -o uart_tx.hex
 ```
 
-`-D NAME=VAL` overrides a `.equ`, for example `-D BAUD=9600`. `--list` prints a listing. The exit code is 1 on a
-timing violation.
+`-D NAME=VAL` overrides a `.equ`, for example `-D BAUD=9600`. `--list` prints a listing. Warnings, assumptions and a
+one-line summary are always printed. Exit code 1 on a timing violation (or any warning with `--strict`), 2 on an assembly
+error; `--force` writes the output despite a timing error. See [docs/ASM.md](docs/ASM.md).
 
 **Unit tests of the assembler and the golden model** (Python only, a few seconds):
 
@@ -187,8 +188,10 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | CAN 2.0A node | `can.asm` | 1 | 464 | `test_can.py` | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
 All 82 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-72 protocol tests. `can.asm` gives 6 timing-checker warnings (5 "unanchored" `@` instructions and 1 path with an unanchored
-loop), so its timing is not statically proven; nothing reports a violation.
+72 protocol tests. All 22 firmware files assemble with no timing error and no
+warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
+loop is bounded (`.bound`). At 1 Mbit/s the checker reports that the worst-case TX prefetch (8 data bytes) overruns one bit time;
+that is a documented `.slack_ok` (the intermission is then one bit longer).
 
 Two demos use lanes together (`test_bridge.py`):
 

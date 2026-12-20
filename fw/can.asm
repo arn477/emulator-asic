@@ -146,6 +146,7 @@ g_txn:
         mfs r0, cnt              ; run before this bit (needed to repair run after an arbitration loss)
         st r0, [r7+V_CNT]
 .period P
+        .no_stall                ; only reached when transmitting (r4 != 0), and then the OSR is loaded
         @out d0, run             ; run step on the intended bit (an `in` run step would see bit == b)
         br bit, g_t1
         dly D1
@@ -377,6 +378,11 @@ t_f0:   dly.t 1
         br !z, t_nf
         br !txne, t_nf
         call txfetch
+        ; Worst case (8 data bytes queued, BAUD above ~540000): the prefetch above is longer than one bit time,
+        ; so this tick is taken one bit late and the intermission lasts one bit longer (the checker proves it
+        ; at the default 500 kbit/s and reports the overrun at 1 Mbit/s).  Harmless: the frame still goes out
+        ; from idle, it just no longer joins an SOF at the very end of IFS3.
+        .slack_ok
 t_nf:   dly.t 1
         dly (HALFP-4)
         call report
@@ -510,6 +516,7 @@ tf_l:   cmpi r2, 0
         st r0, [r5+0]
         addi r5, 1
         addi r2, -1
+        .bound 8                 ; DLC is clamped to 8 above
         jmp tf_l
 tf_done:
         ldi r0, 1

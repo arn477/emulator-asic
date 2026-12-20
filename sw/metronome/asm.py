@@ -249,7 +249,7 @@ class _Stmt:
 
 
 _WIDE = ("out2", "out4", "in2", "in4")
-_DIRECTIVES = (".equ", ".org", ".word", ".byte", ".period", ".slack_ok")
+_DIRECTIVES = (".equ", ".org", ".word", ".byte", ".period", ".slack_ok", ".targets", ".bound", ".no_stall")
 _ALU_SET = set(isa.ALU_FN)
 _SIMPLE = {"nop", "pull", "push", "pop", "psh", "sync", "ctl", "halt", "sev", "tgl", "ret", "jr",
            "jmp", "call", "djnz", "ldi", "ldih", "addi", "cmpi", "ld", "st", "mfs", "mts", "li", "lea",
@@ -265,6 +265,7 @@ class Program:
         self.timing = []
         self.assumptions = []
         self.notes = []
+        self.warnings = []     # [(addr, text)] from the checker beyond per-@ results
         self.filename = "<asm>"
         self.src = {}
         self.label_at = {}
@@ -310,7 +311,24 @@ class Program:
             else:
                 res.append(("warning", "%s: timing: @ instruction at 0x%03X is unanchored (reachable without a "
                             "preceding sync or @ instruction); path %s" % (loc, e.addr, e.path_text())))
+        for a, text in self.warnings:
+            res.append(("warning", "%s:%s: timing: %s" % (self.filename, self.src.get(a, (0,))[0], text)))
         return res
+
+    def timing_summary(self):
+        """One line: how many @ instructions were checked and which are not proven."""
+        diags = self.timing_diagnostics()
+        errs = sum(1 for s, _ in diags if s == "error")
+        warns = sum(1 for s, _ in diags if s == "warning")
+        n = len(self.timing)
+        bad = sorted({e.addr for e in self.timing if not e.suppressed and e.kind != "ok"}
+                     | {a for a, _ in self.warnings})
+        line = "%s: timing: %d @ instruction(s) checked, %d error(s), %d warning(s)" % (self.filename, n, errs, warns)
+        if bad:
+            line += ": timing not proven for " + ", ".join("0x%03X" % a for a in bad)
+        if self.assumptions:
+            line += "; %d assumption(s) listed above" % len(self.assumptions)
+        return line
 
 
 class _Asm:
@@ -326,6 +344,11 @@ class _Asm:
         self.src = {}
         self.period_at = {}
         self.slack_ok = set()
+        self.no_stall = set()
+        self.bounds = {}       # addr of br/djnz/jmp -> N (.bound)
+        self.targets = {}      # addr of jr/ret -> [addresses] (.targets)
+        self.code_ptrs = set() # code addresses materialised by lea / li / .word of a label
+        self.data_addrs = set()
         self.label_names = {}
 
     def err(self, st, msg):
@@ -487,6 +510,9 @@ class _Asm:
             raise self.err(st, "'@' is not allowed on %s" % st.mnem)
 
     def rel(self, st, target, lo, hi):
+        # `$-n` before address n wraps (the pc is 9 bits), but an address past the end must not
+        if not -128 <= target < MAXW:
+            raise self.err(st, "%s target %d is not a program address (0..%d)" % (st.mnem, target, MAXW - 1))
         off = ((target - st.addr + 256) & 511) - 256
         if not lo <= off <= hi:
             raise self.err(st, "%s target 0x%X out of range (offset %d, allowed %d..%d)"
@@ -752,16 +778,38 @@ class _Asm:
     def pass2(self):
         period = 0
         pending = False
+        pend_targets = None
+        pend_bound = None
+        pend_nostall = False
+        names = {n for ns in self.label_names.values() for n in ns}
+        self.label_set = names
         for st in self.stmts:
             m = st.mnem
             if m is None:
                 continue
+            if pend_targets is not None and (m[0] == "." or m not in ("jr", "ret")):
+                if m != ".slack_ok":
+                    raise self.err(st, ".targets must be followed directly by a jr or ret")
+            if pend_bound is not None and (m[0] == "." or m not in ("br", "djnz", "jmp")):
+                if m != ".slack_ok":
+                    raise self.err(st, ".bound must be followed directly by a br, djnz or jmp")
             if m == ".period":
                 period = self.ev(st, st.rest)
                 if period < 0:
                     raise self.err(st, ".period must be >= 0")
             elif m == ".slack_ok":
                 pending = True
+            elif m == ".no_stall":
+                pend_nostall = True
+            elif m == ".bound":
+                pend_bound = self.ev(st, st.rest)
+                if pend_bound < 0:
+                    raise self.err(st, ".bound must be >= 0")
+            elif m == ".targets":
+                ops = self.ops_of(st)
+                if not ops:
+                    raise self.err(st, ".targets needs at least one label")
+                pend_targets = [self.ev(st, o) & (MAXW - 1) for o in ops]
             elif m in (".equ", ".org"):
                 pass
             elif m == ".word":
@@ -769,6 +817,10 @@ class _Asm:
                 for o in self.ops_of(st):
                     ws.append(self.imm(st, o, -32768, 65535, "word") & 0xFFFF)
                 self.emit(st, ws, False, period)
+                for o, w in zip(self.ops_of(st), ws):
+                    if self.refs_label(o):
+                        self.code_ptrs.add(w)
+                self.data_addrs.update(range(st.addr, st.addr + len(ws)))
             elif m == ".byte":
                 bs = []
                 for o in self.ops_of(st):
@@ -779,10 +831,34 @@ class _Asm:
                 if len(bs) % 2:
                     bs.append(0)
                 self.emit(st, [bs[i] | (bs[i + 1] << 8) for i in range(0, len(bs), 2)], False, period)
+                self.data_addrs.update(range(st.addr, st.addr + (len(bs) + 1) // 2))
             else:
                 words = self.encode(st)
                 self.emit(st, words, pending, period)
                 pending = False
+                if pend_targets is not None:
+                    self.targets[st.addr] = pend_targets
+                    pend_targets = None
+                if pend_bound is not None:
+                    self.bounds[st.addr] = pend_bound
+                    pend_bound = None
+                if pend_nostall:
+                    if m not in ("out", "in", "out2", "out4", "in2", "in4", "stuff", "drop"):
+                        raise self.err(st, ".no_stall must be followed by an out/in instruction")
+                    self.no_stall.add(st.addr)
+                    pend_nostall = False
+                if m in ("li", "lea"):
+                    ops = self.ops_of(st)
+                    if len(ops) == 2 and self.refs_label(ops[1]):
+                        self.code_ptrs.add(self.ev(st, ops[1]) & 0xFFFF)
+        if pend_targets is not None or pend_bound is not None or pend_nostall:
+            raise AsmError(".targets/.bound is not followed by an instruction", self.fn, 0)
+
+    def refs_label(self, text):
+        try:
+            return any(k == "s" and v in self.label_set for k, v in _tokenize(text))
+        except _ExprError:
+            return False
 
 
 def assemble(source, defines=None, filename="<asm>", timing=True):
@@ -800,7 +876,9 @@ def assemble(source, defines=None, filename="<asm>", timing=True):
     p.src = a.src
     if timing and p.words:
         line_of = {k: v[0] for k, v in a.src.items()}
-        p.timing, p.assumptions, p.notes = _timing.analyze(p.words, a.period_at, a.slack_ok, line_of)
+        ptrs = [x for x in a.code_ptrs if x < len(p.words) and x not in a.data_addrs]
+        p.timing, p.assumptions, p.notes, p.warnings = _timing.analyze(
+            p.words, a.period_at, a.slack_ok, line_of, a.targets, ptrs, a.bounds, a.no_stall)
     return p
 
 
@@ -816,7 +894,9 @@ def main(argv=None):
     ap.add_argument("-o", "--output", help="hex output (one 4-digit word per line)")
     ap.add_argument("-D", action="append", default=[], metavar="NAME=VAL", help="override a .equ constant")
     ap.add_argument("--list", action="store_true", help="print a listing")
-    ap.add_argument("--timing", action="store_true", help="print the full timing report")
+    ap.add_argument("--timing", action="store_true", help="also print the per-@ slack report")
+    ap.add_argument("--strict", action="store_true", help="timing warnings are errors (exit 1)")
+    ap.add_argument("--force", action="store_true", help="write the output even when the timing check fails")
     args = ap.parse_args(argv)
     defines = {}
     for d in args.D:
@@ -842,12 +922,20 @@ def main(argv=None):
     rc = 0
     for sev, text in p.timing_diagnostics():
         print("%s: %s" % (sev, text), file=sys.stderr)
-        if sev == "error":
+        if sev == "error" or args.strict:
             rc = 1
+    for a in p.assumptions:
+        print("assumption: %s" % a, file=sys.stderr)
+    for a in p.notes:
+        print("note: %s" % a, file=sys.stderr)
+    print(p.timing_summary(), file=sys.stderr)
     if args.list:
         sys.stdout.write(p.listing())
     if args.timing:
         sys.stdout.write(p.timing_report())
+    if rc and args.force:
+        print("warning: --force: writing the output although the timing check failed", file=sys.stderr)
+        rc = 0
     if rc:
         return rc
     if args.output:
