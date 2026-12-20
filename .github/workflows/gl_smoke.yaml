@@ -1,7 +1,7 @@
-# Gate-level smoke: synthesize on the IHP SG13CMOS5L cells (scripts/synth.sh) and run the short SMOKE list of
-# test/run.py (one or two fast tests each from host, UART, SPI, I2C and USB) on the resulting netlist.
-# The full gate-level run belongs to the Tiny Tapeout gds workflow; this one catches synthesis/reset/X problems
-# on every push in about ten minutes.
+# Gate-level smoke: synthesize on the IHP SG13CMOS5L cells (scripts/synth.sh) and run the tests listed in
+# test/gl_tests.txt (every protocol family) on the resulting netlist. The Tiny Tapeout gl_test job runs the same list
+# on the post-layout netlist (test/Makefile, GATES=yes). This job runs the modules in parallel, so it catches
+# synthesis/reset/X problems on every push in far less time than the sequential gl_test run.
 name: gl_smoke
 on: [push, workflow_dispatch]
 jobs:
@@ -46,7 +46,7 @@ jobs:
           . scripts/env.sh
           which iverilog vvp yosys
           bash scripts/synth.sh
-      - name: Gate-level smoke tests
+      - name: Gate-level tests (test/gl_tests.txt)
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"
           . scripts/env.sh

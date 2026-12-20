@@ -132,6 +132,12 @@ async def test_tx_back_to_back(dut):
     await h
     mon.cancel()
     assert got == [f + bytes(max(0, 60 - len(f))) for f in frames]
+    # uo2 and uo3 are separate nets: in a zero-delay gate-level run one can move a delta cycle before the other, which
+    # shows as a differential 0 of zero duration. Only the settled level at each instant counts.
+    settled = {}
+    for t, lvl in events:
+        settled[t] = lvl
+    events = sorted(settled.items())
     gaps = [events[i + 1][0] - events[i][0] for i in range(len(events) - 1) if events[i][1] == 0]
     assert len(gaps) >= 2
     dut._log.info("inter-frame gaps: %s us", ["%.2f" % (g / 1e6) for g in gaps])

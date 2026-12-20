@@ -84,8 +84,8 @@ the statement "no human review is claimed" above and below is no longer true.
 | Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 116 cocotb and block tests x 3 seeds on Verilator with random initial values in every flop and memory: 0 failed |
 | Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, async inputs only through the synchroniser, unreset flops only from `scripts/noreset_allowlist.txt` |
 | Lint, coverage | `scripts/lint.sh`, `scripts/coverage.py` (CI: `lint`, `coverage`) | Verilator lint with commented waivers; coverage numbers in [COVERAGE.md](COVERAGE.md) |
-| Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | 6 tests on the synthesized netlist |
-| Gate level, post-layout | Tiny Tapeout `gl_test` job in `gds.yaml` | The template's `test_host` on the post-layout netlist |
+| Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | The 32 tests of `test/gl_tests.txt` on the synthesized netlist |
+| Gate level, post-layout | Tiny Tapeout `gl_test` job in `gds.yaml` | The same 32 tests (`make GATES=yes`) on the post-layout netlist |
 
 ### 1. Golden model
 
@@ -235,17 +235,36 @@ largest of these and the most likely to share a misreading with the firmware.
 
 ### 6. Gate-level simulation
 
-`test/run.py --gl netlist.v` builds the same tests on a gate-level netlist plus the IHP cell models in `tools/ihp/`. Two
-netlists are used.
+`test/run.py --gl netlist.v` builds the same tests on a gate-level netlist plus the IHP cell models in `tools/ihp/`. The
+tests that run on gates are listed once, in `test/gl_tests.txt`: all ten `test_host` tests and the cheapest tests of every
+protocol family (UART TX and RX, SPI, I2C, USB, CAN, Ethernet TX and RX, JTAG/SWD, PS/2, WS2812, the UART bridge and the
+published CRC/frame vectors), 32 in all. Both gate-level runs read that file (`test/gl_support.py`): `py test/run.py --smoke`
+and, with `GATES=yes`, `test/Makefile`. The RTL run of `make` (the Tiny Tapeout `test` job) still runs `test_host`.
 
 - **Synthesized netlist, before layout** (`.github/workflows/gl_smoke.yaml`): `scripts/synth.sh` writes
-  `build/syn/slow_1p08V_125C/netlist.v`, then `py test/run.py --smoke --gl <netlist>` runs the six tests listed in `SMOKE`
-  in `test/run.py`: `test_id_version` and `test_pin_routing_inputs` (host), `test_tx_115200` (UART), `test_flash_jedec_read`
-  (SPI), `test_ctrl_1m` (I2C) and `test_bus_reset` (USB). This is a zero-delay simulation. CI job `gl_smoke` passes.
-- **Post-layout netlist** (job `gl_test` in `.github/workflows/gds.yaml`): the Tiny Tapeout flow runs the template test
-  (`test_host`) on the netlist after place and route. It passes.
+  `build/syn/slow_1p08V_125C/netlist.v`, then `py test/run.py --smoke --gl <netlist>` runs the list with one process per
+  module (32 of 32 pass in 358 s on 18 cores; the slowest module, `test_ethernet`, needs about 6 minutes of CPU, so a 4-core CI runner takes longer). This is a zero-delay simulation.
+- **Post-layout netlist** (job `gl_test` in `.github/workflows/gds.yaml`): the Tiny Tapeout flow copies the netlist after
+  place and route to `test/gate_level_netlist.v` and runs `GATES=yes make`, one simulation that runs the 32 tests in
+  sequence. Checked locally on the netlist of the `tt_submission` artifact of gds run 50563759669 (main, PR #7), with the
+  PDK cell models of the container: 32 of 32 pass in 872 s (about 15 minutes).
 
-The other protocol tests were not run on gates.
+The whole suite (82 tests) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
+failed. The cause was in the test, not the netlist: it watches the two Ethernet TX pins and measured gaps from every
+instant at which the differential level was 0. In a zero-delay gate-level simulation `uo2` can change one delta cycle before
+`uo3`, which shows as a level of 0 that lasts zero time. The test now keeps only the settled level of each instant, and passes
+on RTL and on gates. The slowest tests (`test_usb.test_enumeration` 717 s, CAN receive at 125 kbit/s and 500 kbit/s, Ethernet
+receive of long frames, `test_onewire_rom_read`) are not in the list, to keep the post-layout job near 15 minutes.
+
+Icarus before version 13 does not drive the `delayed_<pin>` nets that `$setuphold` creates in the IHP flip-flop models, so
+every flip-flop reads X (it prints "delayed signal ... will not be driven"). With Icarus 12, `GATES=yes make` on the model from
+the PDK failed all ten `test_host` tests with "read of reg ... returned X/Z bits". `run.py` and `test/Makefile` therefore use a
+copy of the model in which those nets are wired to the pins (`shim_cells` in `test/gl_support.py`, one implementation for
+both) when `iverilog` is older than 13. The Tiny Tapeout `gl_test` action installs Icarus 13.0 (the `TinyTapeout/iverilog`
+release, built from upstream tag `v13_0`), uses the unmodified model of PDK version `e73adb40`, whose stdcell Verilog file is byte-identical to
+the container's `b1dafc43`, and passes without a shim. That Icarus 13 drives the nets is
+inferred from this and from upstream's support for delayed timing-check terminals; the shim is not used there because it would
+add a second driver. It has not been run here with Icarus 13.
 
 ### 7. Synthesis estimate
 

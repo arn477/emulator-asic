@@ -1,0 +1,17 @@
+# Tests that run on gate-level netlists, one line per module: `module test_case ...`.
+# Single source for `py test/run.py --smoke --gl <netlist>` (pre-layout netlist, .github/workflows/gl_smoke.yaml)
+# and `make GATES=yes` in test/Makefile (post-layout netlist, the Tiny Tapeout gl_test job); see test/gl_support.py.
+# Chosen to cover every protocol family and the host interface within a gate-level run time budget (about 30 minutes
+# in one simulation): the cheapest tests that exercise the lane's TX and RX paths, one per family where possible.
+# Add a test only after measuring it (docs/VERIFICATION.md, "Gate-level simulation").
+test_host     test_id_version test_rw_registers test_memory test_memory_restart_rule test_auto_increment test_fifo_and_overflow test_lane_reset test_irq_pin test_pin_routing_outputs test_pin_routing_inputs
+test_uart     test_tx_115200 test_rx_115200 test_rx_framing
+test_spi      test_flash_jedec_read test_ctrl_to_target
+test_i2c      test_ctrl_1m test_target_1m
+test_usb      test_bus_reset test_address_and_toggles
+test_can      test_tx_500k test_arbitration_loss test_crc_error
+test_ethernet test_tx_link_pulses test_tx_back_to_back test_rx_udp test_tx_to_rx_loop
+test_debug    test_jtag_idcode test_swd_wait_fault_and_line_reset
+test_misc     test_ps2_receive test_ws2812
+test_bridge   test_trigger_pulse
+test_published test_eth_tx_captured_frame
