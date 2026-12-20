@@ -34,7 +34,11 @@ under it in the GDS, and the stripes that feed both segments cross it. `SramClas
 ## Local place and route
 
 `scripts/harden_local.sh` runs the gds workflow's LibreLane (3.1.0rc1, Docker image, native on Apple silicon) on the same merged
-config. It clones tt-support-tools into `tt/` and builds `.venv-tt` on first use (both git-ignored); needs `docker` and `uv`.
+config. It fetches tt-support-tools into `tt/` at the commit `TT_TOOLS_REF` and builds `.venv-tt` on first use (both git-ignored);
+needs `docker` and `uv`. The LibreLane version, that commit and the other tool pins come from `.devcontainer/versions.env`, the
+file the gds workflow reads too (the action's own default for the tt-support-tools ref is the moving branch `main`, so `gds.yaml`
+passes the pin explicitly). The LibreLane tools themselves (OpenROAD, Yosys, Magic, KLayout) are not in the dev container, which
+would add several GB: they run in the `ghcr.io/librelane/librelane` image of that version.
 
 ```
 scripts/harden_local.sh pdn            # synthesis .. Project.ExtendPowerStripes + PSM connectivity check (about 4 min)

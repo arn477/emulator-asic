@@ -7,10 +7,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
       - name: Install OSS CAD Suite
-        run: |
-          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
-          tar -xzf /tmp/suite.tgz -C /tmp
+        uses: ./.github/actions/setup-oss-cad
       - name: Lint
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"

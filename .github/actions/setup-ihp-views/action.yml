@@ -1,0 +1,19 @@
+name: setup-ihp-views
+description: Fetch the IHP SG13CMOS5L standard-cell views (liberty + Verilog) at IHP_PDK_REF from .devcontainer/versions.env and link them into tools/ihp. Needs the repo checked out.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        . "$GITHUB_WORKSPACE/.devcontainer/versions.env"
+        git clone --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git /tmp/pdk
+        cd /tmp/pdk
+        git sparse-checkout init --cone
+        git sparse-checkout set ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
+        git checkout "$IHP_PDK_REF"
+        cd "$GITHUB_WORKSPACE"
+        lib=/tmp/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
+        mkdir -p tools/ihp
+        for f in "$lib"/lib/*.lib "$lib"/verilog/*.v; do ln -sf "$f" tools/ihp/; done
+        ls tools/ihp

@@ -9,18 +9,20 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ env.PYTHON_VERSION }}
       - uses: astral-sh/setup-uv@v7
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
       - name: Install Python dependencies (uv.lock)
         run: uv sync --frozen --group test --python "$(which python)"
+      - name: Install Icarus Verilog (standalone; cocotb must not use the OSS CAD Suite's vvp wrapper)
+        uses: ./.github/actions/setup-iverilog
       - name: Install OSS CAD Suite (Verilator, Icarus)
-        run: |
-          curl -fsSL -o /tmp/suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-18/oss-cad-suite-linux-x64-20261218.tgz
-          tar -xzf /tmp/suite.tgz -C /tmp
+        uses: ./.github/actions/setup-oss-cad
       - name: Coverage
         run: |
           # The suite goes last on PATH so that its bundled Python does not hide the one with cocotb.

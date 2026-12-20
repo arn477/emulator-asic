@@ -1,0 +1,7 @@
+name: versions
+description: Put .devcontainer/versions.env (the pins shared with the dev container) into the job environment. Needs the repo checked out.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: cat "$GITHUB_WORKSPACE/.devcontainer/versions.env" | grep -E '^[A-Z0-9_]+=' >> "$GITHUB_ENV"

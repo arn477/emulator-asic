@@ -64,13 +64,21 @@ All commands run from the repository root in a bash shell.
 **What a fresh clone needs.** The easiest way is the dev container in `.devcontainer/` (VS Code "Reopen in Container", or
 any devcontainer client). It has the OSS CAD Suite (yosys with the slang plugin, SymbiYosys, bitwuzla), Icarus Verilog,
 Verilator, the IHP SG13CMOS5L cell views and the Python dependencies, and its post-create step links the cell views into
-`tools/ihp/`. CI sets up the same tools on `ubuntu-24.04` (`.github/workflows/verify.yaml`). To set up by hand instead:
+`tools/ihp/`. CI sets up the same tools on `ubuntu-24.04`, at the same versions: every pin (OSS CAD Suite release and
+sha256, Icarus Verilog 13.0, uv, the IHP-Open-PDK commit, the tt-support-tools commit, LibreLane) lives in
+[`.devcontainer/versions.env`](.devcontainer/versions.env), which the Dockerfile, the composite actions in
+`.github/actions/`, `gds.yaml` and `scripts/harden_local.sh` all read, and `scripts/check_versions.py` (the `versions`
+workflow) fails when anything hardcodes a value that differs from it or when it disagrees with the
+`TinyTapeout/tt-gds-action` pin. To change a version, edit that file only. To set up by hand instead:
 
 - Python 3.11 or newer and [uv](https://docs.astral.sh/uv/): `uv sync --frozen --group test` creates `.venv` from `uv.lock`
   (cocotb, pytest) and installs `metronome` (`sw/metronome`) in it. Without uv, `pip install -r test/requirements.txt`
   works too (that file is generated from `uv.lock`; regenerate with `bash scripts/check_requirements.sh --write`). The
   assembler and golden model use only the standard library.
-- Icarus Verilog (`iverilog`) on `PATH`, for the cocotb tests and the lockstep check.
+- Icarus Verilog 13.0 (`iverilog`) on `PATH`, for the cocotb tests and the lockstep check: the version Tiny Tapeout's
+  gate-level test uses. Debian/Ubuntu's `iverilog` package is 12; the container builds tag `v13_0` from source, and CI
+  installs Tiny Tapeout's `.deb` of the same commit. Put it ahead of the OSS CAD Suite on `PATH`: the suite's `vvp`
+  wrapper forces its own `libgpi` (a cocotb dev build) and breaks pip's cocotb on arm64.
 - For `scripts/formal.sh`, `formal/teeth.py`, `scripts/synth.sh`: the OSS CAD Suite. `scripts/env.sh` expects it in
   `tools/suite/oss-cad-suite` if that directory exists (`tools/` is not tracked), else on `PATH`.
 - For `scripts/synth.sh` and gate-level runs: the IHP SG13CMOS5L liberty files and Verilog cell models in `tools/ihp/`
@@ -245,7 +253,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | Path | Contents |
 |---|---|
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
-| `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus, cocotb, IHP cell views) |
+| `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus 13, cocotb, IHP cell views) and `versions.env`, the one file of tool pins shared with CI |
 | `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
 | `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 Yosys synthesis check and self-test simulation), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
 

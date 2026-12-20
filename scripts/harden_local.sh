@@ -10,20 +10,35 @@
 #                                    no state_out.json yet; default target 'full'
 #   scripts/harden_local.sh check    only the PSM connectivity check on the newest PDN-step .odb of runs/local
 #
-# Needs: docker (LibreLane image runs natively on arm64), uv, git.  First run clones
-# tt-support-tools into ./tt (git-ignored) and builds .venv-tt; the PDK is fetched by ciel into ~/.ciel.
-# Env: LIBRELANE_VERSION (3.1.0rc1, as in the gds workflow), TT_TOOLS_REF, TAG (runs/<tag>, default local)
+# Needs: docker (LibreLane image runs natively on arm64), uv, git.  First run fetches tt-support-tools into ./tt
+# (git-ignored) and builds .venv-tt; the PDK is fetched by ciel into ~/.ciel.
+# Versions: LIBRELANE_VERSION and TT_TOOLS_REF come from .devcontainer/versions.env, the file the gds workflow and the
+# dev container read, so a local run hardens with what CI hardens with. The LibreLane tools (OpenROAD, Yosys, Magic,
+# KLayout) are not installed in the dev container: they run in the ghcr.io/librelane/librelane:$LIBRELANE_VERSION
+# image, which is the same release the gds job pip-installs.
+# Env: LIBRELANE_VERSION, TT_TOOLS_REF (override the file), TAG (runs/<tag>, default local)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
-LL_VER=${LIBRELANE_VERSION:-3.1.0rc1}
+_ll=${LIBRELANE_VERSION:-}; _tt=${TT_TOOLS_REF:-}
+. "$ROOT/.devcontainer/versions.env"
+LIBRELANE_VERSION=${_ll:-$LIBRELANE_VERSION}; TT_TOOLS_REF=${_tt:-$TT_TOOLS_REF}
+LL_VER=$LIBRELANE_VERSION
 TAG=${TAG:-local}
 PDK=ihp-sg13cmos5l
 mode=${1:-pdn}
 target=${2:-full}
 
 setup() {
-    [ -d tt/.git ] || git clone --depth 1 ${TT_TOOLS_REF:+-b "$TT_TOOLS_REF"} https://github.com/TinyTapeout/tt-support-tools tt
+    # tt-support-tools at exactly TT_TOOLS_REF (a commit); an existing ./tt at another commit is moved to it.
+    if [ ! -d tt/.git ]; then
+        git init -q tt && git -C tt remote add origin https://github.com/TinyTapeout/tt-support-tools
+    fi
+    if [ "$(git -C tt rev-parse HEAD 2>/dev/null)" != "$TT_TOOLS_REF" ]; then
+        git -C tt fetch -q --depth 1 origin "$TT_TOOLS_REF"
+        git -C tt checkout -q --detach FETCH_HEAD
+        rm -rf .venv-tt  # its requirements may have changed with the checkout
+    fi
     if [ ! -x .venv-tt/bin/python ]; then
         uv venv -q --python 3.12 .venv-tt
         uv pip install -q --python .venv-tt/bin/python -r tt/requirements.txt

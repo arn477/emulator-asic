@@ -27,17 +27,29 @@ jobs:
         with:
           submodules: recursive
 
+      # tt-support-tools and LibreLane are pinned in .devcontainer/versions.env, the file the dev container and
+      # scripts/harden_local.sh read, so the container hardens with what CI hardens with. (The action's default for
+      # tools-ref is the moving branch `main`.)
+      - uses: ./.github/actions/versions
+
       - name: Build GDS
         uses: TinyTapeout/tt-gds-action@ttihp27a
         with:
           pdk: ihp-sg13cmos5l # or ihp-sg13g2
+          tools-ref: ${{ env.TT_TOOLS_REF }}
+          librelane-version: ${{ env.LIBRELANE_VERSION }}
 
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/versions
+
       - name: Run Tiny Tapeout Precheck
         uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
+        with:
+          tools-ref: ${{ env.TT_TOOLS_REF }}
 
   gl_test:
     needs: gds
