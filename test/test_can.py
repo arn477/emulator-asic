@@ -24,10 +24,10 @@ async def setup(dut, baud=500000, ppm=0, ack=True):
     return c, node
 
 
-async def record(c, timeout_us=3000):
+async def record(c, timeout_us=3000, lane=0, poll=20):
     out = []
     while True:
-        (t, b), = await c.recv_tagged(0, 1, timeout_us)
+        (t, b), = await c.recv_tagged(lane, 1, timeout_us, poll)
         out.append(b)
         if t:
             return out

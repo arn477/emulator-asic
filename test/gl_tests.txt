@@ -15,3 +15,4 @@ test_debug    test_jtag_idcode test_swd_wait_fault_and_line_reset
 test_misc     test_ps2_receive test_ws2812
 test_bridge   test_trigger_pulse
 test_published test_eth_tx_captured_frame
+test_concurrent test_link_bridge_with_i2c_and_can   # four lanes at once: bridge link, I2C, CAN, host port shared

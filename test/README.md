@@ -17,14 +17,18 @@ class Chip:                       # everything goes through the real pins, so th
     async def route_out(self, pin, lane, slot, *, invert=False, od=False)  # pin: "uio0".."uio7","uo2".."uo7"; slot: "d0".."d3","ck"
     async def route_in(self, lane, i0=None, i1=None, i2=None, i3=None)     # pins: "uio0".., "ui3".."ui7", "0", "1"
     async def send(self, lane, data, tag_last=False)        # respects TX level
-    async def recv(self, lane, n, timeout_us=1000) -> list[int]             # polls RX level
-    async def recv_tagged(self, lane, n, timeout_us=1000) -> list[tuple[int,int]]  # (tag, byte)
+    async def recv(self, lane, n, timeout_us=1000, poll=20) -> list[int]    # polls RX level, `poll` idle cycles between polls
+    async def recv_tagged(self, lane, n, timeout_us=1000, poll=20) -> list[tuple[int,int]]  # (tag, byte)
     async def check_no_late(self)                           # asserts FAULT == 0
+    def host_stats(self) -> dict                            # host SPI port use: transactions, bytes clocked, busy cycles
     # external wiring
     def pin(self, name) -> int                              # resolved level of a pin as seen outside the chip
     def drive(self, name, value)                            # value 0, 1 or None (release). ui pins and uio pins
     async def pin_change(self, *names)                      # returns when the resolved level of any of them changes
 ```
+
+The host port is one SPI bus: every transaction holds a lock, and so do the `RUN` read-modify-write and the memory port sequences
+(`load`, `read_mem`), so several tasks can serve different lanes at once (`test_concurrent.py`). A single task never waits on them.
 
 A uio pin resolves to: the chip's value if it drives, else the model's value if it drives, else the pull (1 by default, `set_pull(name, 0|1)`).
 With open-drain use, 0 wins when both drive. Two opposite push-pull drivers fail the test.

@@ -287,6 +287,33 @@ async def can_tx(dut):
     finish(c, "can_tx", baud=500000, frames=frames)
 
 
+# -------------------------------------------------------------------------------------------------------- concurrent
+import test_concurrent  # noqa: E402
+
+
+@cocotb.test()
+async def concurrent_nominal(dut):
+    """Four protocols at once on four lanes (test_concurrent.nominal_controllers: UART TX 115200, SPI controller
+    1 MHz, I2C controller 400 kHz, CAN 500 kbit/s), one capture; sigrok decodes all four decoders from it."""
+    log = []
+    uart, spi, i2c, can = test_concurrent.nominal_controllers()
+
+    def capture(c):
+        nets = {"txd": uart.pin, "sck": spi.pins[0], "cs": spi.pins[1], "mosi": spi.pins[2], "miso": spi.pins[3],
+                "sda": test_i2c.SDA, "scl": test_i2c.SCL, "can": can.rx}
+        assert (i2c.sda, i2c.scl) == (test_i2c.SDA, test_i2c.SCL)
+        c.vcd_start(os.path.join(OUT, "concurrent_nominal.vcd"), nets)
+        log.append(BusLog(c))
+
+    c = await test_concurrent.run_set(dut, [uart, spi, i2c, can], "sigrok capture", on_chip=capture)
+    await c.cycles(200)
+    finish(c, "concurrent_nominal",
+           uart=dict(baud=uart.baud, data=uart.sent),
+           spi=dict(frames=spi.expected_frames()),
+           i2c=dict(items=log[0].items),
+           can=dict(baud=can.baud, frames=can.sent))
+
+
 # -------------------------------------------------------------------------------------------------------- misc
 import test_misc  # noqa: E402
 import test_debug  # noqa: E402

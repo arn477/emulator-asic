@@ -40,21 +40,21 @@ class DataMismatch(AssertionError):
         self.got, self.want = got, want
 
 
-async def recv_frame(c, n):
+async def recv_frame(c, n, lane=0, poll=20):
     """Reads n bytes, in bulk, tags only for the last one (that is where the frame protocol puts it)."""
-    first = await c.recv(0, n - 1) if n > 1 else []
-    last = await c.recv_tagged(0, 1)
+    first = await c.recv(lane, n - 1, poll=poll) if n > 1 else []
+    last = await c.recv_tagged(lane, 1, poll=poll)
     return [(0, b) for b in first] + last
 
 
-async def ctrl_frame(c, data):
+async def ctrl_frame(c, data, lane=0, poll=20):
     """Sends one frame through spi_ctrl (CS_n framed by the tag on the last byte), in chunks of 8 so the
     8-entry FIFOs never block each other. Returns [(tag, byte)] received."""
     got = []
     for i in range(0, len(data), 8):
         chunk = data[i:i + 8]
-        await c.send(0, chunk, tag_last=(i + 8 >= len(data)))
-        got += await recv_frame(c, len(chunk))
+        await c.send(lane, chunk, tag_last=(i + 8 >= len(data)))
+        got += await recv_frame(c, len(chunk), lane, poll)
     return got
 
 
@@ -227,17 +227,12 @@ async def lane_to_lane(c, hz, n, seed, cs_setup=None):
     await c.cycles(100)
     await c.send(0, mosi, tag_last=True)
     got0 = await recv_frame(c, n)
-    got1 = await recv_frame_lane(c, 1, n)
+    got1 = await recv_frame(c, n, 1)
     if [b for _, b in got0] != miso:
         raise DataMismatch(f"{hz} Hz: controller read {[b for _, b in got0]} want {miso}", [b for _, b in got0], miso)
     if [b for _, b in got1] != mosi:
         raise DataMismatch(f"{hz} Hz: target read {[b for _, b in got1]} want {mosi}", [b for _, b in got1], mosi)
     await c.check_no_late()
-
-
-async def recv_frame_lane(c, lane, n):
-    first = await c.recv(lane, n - 1) if n > 1 else []
-    return [(0, b) for b in first] + await c.recv_tagged(lane, 1)
 
 
 @cocotb.test()
