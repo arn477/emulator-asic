@@ -26,7 +26,7 @@ SRC = os.path.join(ROOT, "src")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from filelist import rtl_sources  # noqa: E402  (info.yaml is the single source of truth)
 sys.path.insert(0, HERE)
-from gl_support import gl_tests, iverilog_major, shim_cells, test_filter  # noqa: E402  (gl_tests.txt is the single gate-level list)
+from gl_support import check as check_gl_list, gl_tests, iverilog_major, module_filter, shim_cells  # noqa: E402  (gl_tests.txt is the single gate-level list)
 SRAM_MODEL = [os.path.join(HERE, "sram_model", f) for f in
               ("RM_IHPSG13_1P_256x16_c2_bm_bist.v", "RM_IHPSG13_1P_core_behavioral_bm_bist.v")]
 PDK_CELLS = [os.path.join(ROOT, "tools", "ihp", f) for f in ("sg13cmos5l_udp.v", "sg13cmos5l_stdcell.v")]
@@ -141,8 +141,13 @@ def main():
         if a.modules or a.filt:
             ap.error("--smoke takes no modules and no -k")
         smoke = gl_tests()
+        stale = check_gl_list(smoke)
+        if stale:
+            print("gl_tests.txt lists tests that do not exist: " + ", ".join(stale))
+            print("TESTBENCH_RESULT: FAIL")
+            return 1
         a.modules = list(smoke)
-        a.filt = test_filter(smoke)
+        filters = {m: module_filter(m, ts) for m, ts in smoke.items()}
 
     mods = [m[:-3] if m.endswith(".py") else m for m in a.modules]
     mods = [os.path.basename(m) for m in mods]
@@ -153,7 +158,8 @@ def main():
         print("TESTBENCH_RESULT: FAIL")
         return 1
 
-    filt_given = bool(a.filt)
+    filters = locals().get("filters") or {}
+    filt_given = bool(a.filt or filters)
     mode = "gl" if a.gl else "rtl"
     base = os.path.join(HERE, "sim_build", mode)
     # Each invocation works in its own directory, so any number of runs can go in parallel. It is removed
@@ -170,7 +176,8 @@ def main():
         return 1
 
     jobs = a.j if a.j > 0 else min(os.cpu_count() or 1, len(mods))
-    tasks = [(m, a.gl, a.waves, build_dir, os.path.join(base, m), a.filt) for m in mods]
+    tasks = [(m, a.gl, a.waves, build_dir, os.path.join(base, m), filters.get(m, a.filt)) for m in mods]
+    ran = set()
     failed = 0
     total = 0
     ctx = multiprocessing.get_context("spawn")
@@ -190,6 +197,7 @@ def main():
                 continue
             for name, status, secs, msg in results:
                 total += 1
+                ran.add(f"{module}.{name}")
                 if status == "FAIL":
                     failed += 1
                 line = f"{status} {module}::{name} ({secs:.1f}s)"
@@ -200,6 +208,11 @@ def main():
                 # runner raised although every parsed test passed: treat as failure
                 failed += 1
                 print(f"FAIL {module}::<runner>  {err}")
+    if filters:
+        missing = [f"{m}.{t}" for m, ts in gl_tests().items() for t in ts if f"{m}.{t}" not in ran]
+        if missing:
+            failed += 1
+            print("FAIL listed tests did not run: " + ", ".join(missing))
     if filt_given and total == 0 and not failed:
         failed += 1
         print(f"FAIL no test matched {a.filt!r}")

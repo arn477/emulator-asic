@@ -2,7 +2,8 @@
 """Gate-level support shared by test/run.py and test/Makefile (GATES=yes).
 
     gl_support.py modules            comma-separated test modules of the gate-level list (gl_tests.txt)
-    gl_support.py filter             regex selecting the listed test cases (cocotb test filter)
+    gl_support.py filter             regex selecting the listed test cases, matched against module.test (cocotb filter)
+    gl_support.py check              fail if a listed test does not exist as `async def` in its module (stale list)
     gl_support.py shim SRC DST       write a copy of the IHP cell model that Icarus < 13 can simulate (see shim_cells)
     gl_support.py iverilog-major     major version of the iverilog on PATH
 
@@ -30,8 +31,24 @@ def gl_tests(path=LIST):
     return out
 
 
+def module_filter(module, tests):
+    """Regex for cocotb's test filter (matched against `module.test`) selecting exactly the listed tests of one module."""
+    return "^" + re.escape(module) + r"\.(" + "|".join(re.escape(t) for t in tests) + ")$"
+
+
 def test_filter(tests):
-    return "(" + "|".join(t for ts in tests.values() for t in ts) + ")$"
+    """One filter for a single simulation over all listed modules; a name only matches in its own module."""
+    return "^(" + "|".join(module_filter(m, ts)[1:-1] for m, ts in tests.items()) + ")$"
+
+
+def check(tests=None):
+    """Returns the list of `module.test` names of the list that have no `async def` in test/<module>.py."""
+    missing = []
+    for module, names in (tests or gl_tests()).items():
+        path = os.path.join(HERE, module + ".py")
+        text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+        missing += [f"{module}.{t}" for t in names if not re.search(rf"^async def {re.escape(t)}\(", text, re.M)]
+    return missing
 
 
 def shim_cells(src, dst):
@@ -69,6 +86,11 @@ if __name__ == "__main__":
         print(",".join(gl_tests()))
     elif cmd == "filter":
         print(test_filter(gl_tests()))
+    elif cmd == "check":
+        bad = check()
+        if bad:
+            sys.exit("gl_tests.txt lists tests that do not exist: " + ", ".join(bad))
+        print(f"gl_tests.txt: {sum(map(len, gl_tests().values()))} tests found")
     elif cmd == "shim" and len(sys.argv) == 4:
         print(shim_cells(sys.argv[2], sys.argv[3]))
     elif cmd == "iverilog-major":

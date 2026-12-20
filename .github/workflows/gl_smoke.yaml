@@ -46,6 +46,8 @@ jobs:
           . scripts/env.sh
           which iverilog vvp yosys
           bash scripts/synth.sh
+      - name: Gate-level test list names only existing tests
+        run: python3 test/gl_support.py check
       - name: Gate-level tests (test/gl_tests.txt)
         run: |
           export PATH="$PATH:/tmp/oss-cad-suite/bin"

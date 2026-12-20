@@ -236,10 +236,13 @@ largest of these and the most likely to share a misreading with the firmware.
 ### 6. Gate-level simulation
 
 `test/run.py --gl netlist.v` builds the same tests on a gate-level netlist plus the IHP cell models in `tools/ihp/`. The
-tests that run on gates are listed once, in `test/gl_tests.txt`: all ten `test_host` tests and the cheapest tests of every
+tests that run on gates are listed once, in `test/gl_tests.txt`: all ten `test_host` tests and at least one test of every
 protocol family (UART TX and RX, SPI, I2C, USB, CAN, Ethernet TX and RX, JTAG/SWD, PS/2, WS2812, the UART bridge and the
 published CRC/frame vectors), 32 in all. Both gate-level runs read that file (`test/gl_support.py`): `py test/run.py --smoke`
-and, with `GATES=yes`, `test/Makefile`. The RTL run of `make` (the Tiny Tapeout `test` job) still runs `test_host`.
+and, with `GATES=yes`, `test/Makefile`. The RTL run of `make` (the Tiny Tapeout `test` job) still runs `test_host`. A name in the list that matches no test would be
+dropped silently by cocotb, so `gl_support.py check` fails on it (called by the Makefile before simulating, and by `gl_smoke`), and
+`--smoke` fails if a listed test did not run. The `gds` workflow also starts when `gl_tests.txt` or `gl_support.py` change, but not
+for `test_*.py` edits (a 45-minute hardening run each).
 
 - **Synthesized netlist, before layout** (`.github/workflows/gl_smoke.yaml`): `scripts/synth.sh` writes
   `build/syn/slow_1p08V_125C/netlist.v`, then `py test/run.py --smoke --gl <netlist>` runs the list with one process per
@@ -262,9 +265,10 @@ the PDK failed all ten `test_host` tests with "read of reg ... returned X/Z bits
 copy of the model in which those nets are wired to the pins (`shim_cells` in `test/gl_support.py`, one implementation for
 both) when `iverilog` is older than 13. The Tiny Tapeout `gl_test` action installs Icarus 13.0 (the `TinyTapeout/iverilog`
 release, built from upstream tag `v13_0`), uses the unmodified model of PDK version `e73adb40`, whose stdcell Verilog file is byte-identical to
-the container's `b1dafc43`, and passes without a shim. That Icarus 13 drives the nets is
-inferred from this and from upstream's support for delayed timing-check terminals; the shim is not used there because it would
-add a second driver. It has not been run here with Icarus 13.
+the container's `b1dafc43`, and passes without a shim. Icarus 13.0 built from upstream `v13_0` drives the nets: with it,
+`GATES=yes make` on the unmodified PDK model and the post-layout netlist of gds run 50563759669 prints no "will not be
+driven" warning and runs without the shim: all 32 tests pass in 1096 s (arm64 container with Icarus 13.0 `v13_0`, cocotb 2.1.0). The shim is not used there because it would add a
+second driver.
 
 ### 7. Synthesis estimate
 

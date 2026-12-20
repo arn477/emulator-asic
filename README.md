@@ -257,7 +257,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   (1.08 V, 125 C), +7.48 ns typical and +10.73 ns fast. Worst hold slack is +0.10 ns (fast corner; +0.29 typical, +0.61
   slow). Those are the flow's own STA numbers with extracted parasitics. They have not been cross-checked with another STA
   tool, and the closure relies on tightened resizer settings (see [docs/DESIGN.md](docs/DESIGN.md#8-implementation-numbers)).
-  The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and the cheapest of every protocol family) on the post-layout netlist, not the whole protocol suite.
+  The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
 - **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 51.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
   (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
   cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.

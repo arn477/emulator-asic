@@ -2,7 +2,7 @@
 # Single source for `py test/run.py --smoke --gl <netlist>` (pre-layout netlist, .github/workflows/gl_smoke.yaml)
 # and `make GATES=yes` in test/Makefile (post-layout netlist, the Tiny Tapeout gl_test job); see test/gl_support.py.
 # Chosen to cover every protocol family and the host interface within a gate-level run time budget (about 30 minutes
-# in one simulation): the cheapest tests that exercise the lane's TX and RX paths, one per family where possible.
+# in one simulation): at least one test per protocol family, picked for run time.
 # Add a test only after measuring it (docs/VERIFICATION.md, "Gate-level simulation").
 test_host     test_id_version test_rw_registers test_memory test_memory_restart_rule test_auto_increment test_fifo_and_overflow test_lane_reset test_irq_pin test_pin_routing_outputs test_pin_routing_inputs
 test_uart     test_tx_115200 test_rx_115200 test_rx_framing

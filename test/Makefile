@@ -34,6 +34,8 @@ else
 # Gate level simulation: the modules and test cases of gl_tests.txt (the same list as `run.py --smoke`).
 SIM_BUILD				= sim_build/gl
 COMPILE_ARGS    += -DGL_TEST
+# Fail before simulating if the list names a test that no longer exists (it would be dropped silently).
+$(if $(filter 0,$(shell python3 gl_support.py check >&2; echo $$?)),,$(error gl_tests.txt is stale, see above))
 COCOTB_TEST_MODULES := $(shell python3 gl_support.py modules)
 # cocotb's Makefile pastes the filter into a shell command line unquoted, hence the quotes (a regex).
 COCOTB_TEST_FILTER := '$(shell python3 gl_support.py filter)'
