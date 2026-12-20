@@ -16,9 +16,9 @@
 #             is final at once, only a timeout is retried).
 [defaults]
 assume = ["RUN1", "FIFOA", "NOFULL"]
-timeout = 900
-reach_timeout = 600
-teeth_timeout = 600
+timeout = 1200
+reach_timeout = 900
+teeth_timeout = 900
 attempts = 2
 
 [[firmware]]
@@ -56,7 +56,7 @@ reach = [
 ]
 teeth = [
   { name = "no_run1", assume = ["FIFOA"] },
-  { name = "no_fifoa", assume = ["RUN1"] },
+  { name = "no_fifoa", defines = ["CLK=1250000"], assume = ["RUN1"] },
   { name = "clk1M", defines = ["CLK=1000000"], force = true, timeout = 900 },
 ]
 

@@ -292,7 +292,7 @@ checker are rejected by the assembler without `--force` before it assembles them
   `trigger_match` at 20 Mbaud, `uart_rx` at 60 Mbaud, `bridge_uart_rx` at 30 Mbaud, `jtag` with `HALF=1`, `spi_ctrl` and
   `bridge_spi_tx` at 30 MHz SCK, `ws2812` with `TICK=1`, `uart_autobaud` with `PMIN=1` (the same check on `i2c_ctrl` with `TICK=2` also failed, but `i2c_ctrl` is not in the table);
 * dropping `RUN1`: `uart_tx`, `dmx512`, `jtag`, `ps2_host`, `spi_ctrl`, `ws2812`, `bridge_spi_tx`;
-* dropping `FIFOA`: `uart_tx` (at 12 Mbaud, where the stall is within reach of the solver), `dmx512`;
+* dropping `FIFOA`: `uart_tx` (at 12 Mbaud) and `dmx512` (at `CLK=1250000`), both at a faster build where the stall is within reach of the solver;
 * dropping `NOFULL`: `jtag`.
 
 **How it is run.** `python3 scripts/formal_late.py` (OSS CAD Suite on `PATH`, one core per job, `-j` jobs in parallel). It fails when
@@ -304,7 +304,8 @@ with `fw/` (a file missing from it, or a name in it without a file). The summary
 (`bridge_spi_tx`: 106 s once, a timeout at 900 s in another run; `i2c_ctrl` as above). A run that hits its cap is therefore started
 again (`attempts` in the table; a PASS or FAIL is final at once, so a retry cannot hide a failure). Most proofs take under 15 s;
 the longest are `uart_tx` (about 110 to 320 s), `dmx512` (40 to 375 s) and `bridge_spi_tx` (100 to 150 s per good start). The
-complete run on 4 parallel jobs takes about 17 minutes (see the pull request for the table of the run).
+complete run with 4 parallel jobs takes about 17 minutes on an 18-core container and about 32 minutes on a 4-core GitHub runner
+(`uart_tx` alone took 697 s there).
 
 ### 5. Protocol tests against independent device models
 
