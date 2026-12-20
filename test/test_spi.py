@@ -58,15 +58,31 @@ async def ctrl_frame(c, data, lane=0, poll=20):
     return got
 
 
-def check_half_periods(tgt, hz, what=""):
+def check_half_periods(tgt, hz, what="", upper=False):
     """Every high and every low phase of SCK the target model saw (frame edges and byte boundaries alike) lasts at least
     the configured half period, to the clock cycle: a tick grid with a fractional period alternates between the cycle
-    counts just below and just above the exact value, so the bound is the whole cycles below it."""
+    counts just below and just above the exact value, so the bound is the whole cycles below it.
+    upper=True also bounds them from above (only where the host cannot stall the controller): a phase inside a byte is at most
+    the half period rounded up, the idle phase at a byte boundary (every 16th phase) at most max(half period, 11 cycles = the
+    fastest path through spi_ctrl.asm) plus one cycle, and in the modes with CPHA=1 plus the tick of hold that ends such a byte."""
     half_cycles = 30_000_000 / hz            # CLK / (2 * SCK_HZ), clock 60 MHz
-    floor_ns = int(half_cycles + 1e-9) * CLK_PS / 1000.0
+    ck = CLK_PS / 1000.0
+    floor_ns = int(half_cycles + 1e-9) * ck
     assert tgt.min_high_ns is not None and tgt.min_low_ns is not None, "no SCK phase was measured"
     assert tgt.min_high_ns >= floor_ns - 0.05 and tgt.min_low_ns >= floor_ns - 0.05, \
         f"{what}{hz} Hz: SCK high {tgt.min_high_ns:.1f} ns / low {tgt.min_low_ns:.1f} ns, configured half period {half_cycles * CLK_PS / 1000:.1f} ns"
+    if not upper:
+        return
+    ceil_cycles = int(half_cycles - 1e-9) + 1
+    inner_ns = ceil_cycles * ck + 0.05
+    boundary_ns = (max(ceil_cycles, 11) + 1 + (ceil_cycles if tgt.cpha else 0)) * ck + 0.05
+    assert any(i % 16 == 0 and i > 0 for i, _ in tgt.phases), f"{what}{hz} Hz: no byte boundary was measured"
+    for i, w in tgt.phases:
+        edge = i % 16 == 0 and i > 0
+        limit = boundary_ns if edge else inner_ns
+        assert w <= limit, \
+            f"{what}{hz} Hz: SCK phase {i} ({'byte boundary' if edge else 'inside a byte'}) is {w:.1f} ns, limit {limit:.1f} ns " \
+            f"(half period {half_cycles * ck:.1f} ns)"
 
 
 async def ctrl_generic(c, mode, hz, n, seed, frames=1):
@@ -78,18 +94,32 @@ async def ctrl_generic(c, mode, hz, n, seed, frames=1):
     await c.route_out(MOSI, 0, "d0")
     await c.route_in(0, i0=MISO)
     reply = rand_bytes(seed + 100, n)
-    await c.run(0)
-    await c.cycles(100)
+    # Up to 8 bytes the whole first frame is in the TX FIFO before the lane starts, so the host port cannot stall it
+    # between bytes (at 7.5 MHz the chip is as fast as the port): every phase can then be bounded from above.
+    preload = n <= 8
+    if preload:
+        await c.send(0, rand_bytes(seed, n), tag_last=True)
+    else:
+        await c.run(0)
+        await c.cycles(100)
     tgt = SpiTarget(c, SCK, MOSI, MISO, CSN, mode=mode, tx_data=reply)
+    if preload:
+        await c.run(0)
     for frame in range(frames):
         data = rand_bytes(seed + frame, n)
-        got = await ctrl_frame(c, data)
+        if preload and frame == 0:
+            got = await recv_frame(c, n, 0, 20)
+        else:
+            got = await ctrl_frame(c, data)
         await tgt.wait_transactions(frame + 1)
         assert tgt.transactions[frame] == data, f"mode {mode} {hz} Hz: target saw {tgt.transactions[frame]} want {data}"
         assert [b for _, b in got] == reply, f"mode {mode} {hz} Hz: chip read {[b for _, b in got]} want {reply}"
         assert [t for t, _ in got] == [0] * (n - 1) + [1], f"tags {got}"
     tgt._task.cancel()
-    check_half_periods(tgt, hz, f"mode {mode} ")
+    bnd = [w for i, w in tgt.phases if i % 16 == 0 and i > 0]
+    if bnd:
+        c.dut._log.info(f"mode {mode} {hz} Hz: byte boundary idle phase {min(bnd):.1f}..{max(bnd):.1f} ns, half period {30e6 / hz * CLK_PS / 1000:.1f} ns")
+    check_half_periods(tgt, hz, f"mode {mode} ", upper=preload and frames == 1 and n > 1)
     await c.check_no_late()
     return tgt
 
@@ -104,11 +134,22 @@ async def test_ctrl_modes(dut):
 
 
 @cocotb.test()
+async def test_ctrl_low_rates(dut):
+    """Below about 47 kHz the byte boundary is filled by a loop (BR > 510 cycles): every phase still equals the half period."""
+    c = await new_chip(dut)
+    c.spi_div = 8
+    for hz, mode in ((40_000, 0), (20_000, 3)):
+        tgt = await ctrl_generic(c, mode, hz, 3, 27)
+        dut._log.info(f"mode {mode} {hz/1e3:.0f} kHz ok: high {tgt.min_high_ns:.1f} low {tgt.min_low_ns:.1f} ns")
+
+
+@cocotb.test()
 async def test_ctrl_rates(dut):
     """SCK rates in every mode. 7.5 MHz (half period 4 cycles) is the fastest that works in all modes."""
     c = await new_chip(dut)
     c.spi_div = 8
     await ctrl_generic(c, 0, 100_000, 3, 29)
+    await ctrl_generic(c, 0, 50_000, 3, 28)      # two DLYs fill the boundary up to about 47 kHz
     for hz in (2_500_000, 4_000_000, 5_000_000, 7_500_000):     # 4 MHz: a half period of 7.5 cycles
         for mode in range(4):
             tgt = await ctrl_generic(c, mode, hz, 4, 30 + mode)

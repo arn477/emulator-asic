@@ -36,17 +36,26 @@
 .period PER
 ; Byte boundary inside a frame: the next byte starts a half period after the last edge, as at any other edge. The grid is
 ; restarted with SYNC (the FIFO may have stalled), whose phase takes 5..127 cycles, so a long half period is made up with
-; two DLYs (1..255 cycles each) before it. BE is the number of cycles from the last edge to the first of them (measured:
-; test_spi.py checks every half period against the configured one). At rates where the half period is shorter than BE + 7 the
-; boundary is longer than a half period (the fastest path through the code).
+; delays before it. BE is the number of cycles from the last edge to the first of them (measured: test_spi.py checks every
+; half period against the configured one). At rates where the half period is shorter than BE + 7 the boundary is longer
+; than a half period (the fastest path through the code): the idle phase at the boundary is max(half period, BE + 7 = 11 cycles).
+; With CPHA=1 the byte ends with the tick of hold (`done`), so the idle phase there is one half period longer.
+; Up to BR = 510 cycles of delay (SCK from about 47 kHz up) two DLYs (BA + BB, 1..255 each) do it. Below that a loop does:
+; LDI + LDIH (2 cycles), NL rounds of DLY 254 + DJNZ (255 cycles each) and a last DLY of SR cycles; the assembler picks the
+; block, the other one is not reached (no run-time test, so the fast path costs nothing extra).
 .equ HC     (PER + ((FRC + 255) >> 8))               ; half period in whole cycles, rounded up
 .equ BE     4
 .equ BW     (HC - BE)                                ; cycles to fill from the first DLY to the next tick
 .equ BM     (5 + ((BW - 2 - 5) & ~((BW - 2 - 5) >> 16)))            ; max(BW - 2, 5)
 .equ BP     (127 + ((BM - 127) & ((BM - 127) >> 16)))               ; min(BM, 127): the SYNC phase
-.equ BR     (2 + ((BW - BP - 2) & ~((BW - BP - 2) >> 16)))          ; max(BW - BP, 2): cycles of the two DLYs
-.equ BA     (BR / 2)
-.equ BB     (BR - BA)
+.equ BR     (2 + ((BW - BP - 2) & ~((BW - BP - 2) >> 16)))          ; max(BW - BP, 2): cycles of delay before the SYNC
+.equ SLOW   (((510 - BR) >> 16) & 1)                 ; 1: BR does not fit in two DLYs, use the loop
+.equ BRF    (510 + ((BR - 510) & ((BR - 510) >> 16)))               ; min(BR, 510)
+.equ BA     (BRF / 2)
+.equ BB     (BRF - BA)
+.equ BRS    (513 + ((BR - 513) & ~((BR - 513) >> 16)))              ; max(BR, 513)
+.equ NL     ((BRS - 3) / 255)                        ; rounds of 255 cycles
+.equ SR     (BRS - 2 - 255 * NL)                     ; 1..255 cycles
 
         li   r0, PER
         mts  period, r0
@@ -68,7 +77,7 @@ LA:     @in  i0, side=t             ; CPHA=0: sample + leading edge.  CPHA=1: sa
 LB:     @out d0, side=t             ; CPHA=0: next bit + trailing edge.  CPHA=1: bit + leading edge
         jmp  LA
 done:   @tgl ((1 - CPHA) << 4)      ; CPHA=0: the last trailing edge. CPHA=1: SCK is idle already, one tick of hold
-        br   !tag, more
+        br   !tag, (more + SLOW * (smore - more))
         @setp d1=1                  ; last byte of the frame: CS_n high one tick after the last edge
         push tag
         dly  8                      ; CS_n high time
@@ -77,5 +86,14 @@ more:   push
         pull                        ; next byte of the frame
         dly  BA
         dly  BB
+        sync BP
+        jmp  go
+smore:  push
+        pull
+        ldi  r1, (NL & 255)
+        ldih r1, (NL >> 8)
+slp:    dly  254
+        djnz r1, slp
+        dly  SR
         sync BP
         jmp  go

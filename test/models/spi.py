@@ -107,6 +107,8 @@ class SpiTarget:
         self.width, self._sampling = 1, True
         self.transactions, self.partial = [], []
         self.min_period_ns = self.min_high_ns = self.min_low_ns = None
+        self.phases = []        # (index in the frame, width in ns) of every SCK phase between two edges
+        self._edges = 0
         self._cs_low = False
         self._last_din_t = None
         self._last_sample_t = None
@@ -189,6 +191,7 @@ class SpiTarget:
             self._cs_low = True
             self._txn, self._acc, self._chunks, self._out_chunks = [], 0, 0, 0
             self._edge_t = self._rise_t = self._fall_t = None
+            self._edges = 0
             self._last_sample_t = None
             self._txn_begin()
             self._tx_byte = self.respond([])
@@ -209,6 +212,7 @@ class SpiTarget:
             return
         if self._edge_t is not None:
             w = (t - self._edge_t) / 1000.0
+            self.phases.append((self._edges, w))
             if lvl == 0:   # high phase just ended
                 self.min_high_ns = w if self.min_high_ns is None else min(self.min_high_ns, w)
             else:
@@ -224,6 +228,7 @@ class SpiTarget:
         else:
             self._fall_t = t
         self._edge_t = t
+        self._edges += 1
         leading = lvl != self.cpol
         if leading == (self.cpha == 0):
             self._sample(t)

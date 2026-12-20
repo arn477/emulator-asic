@@ -77,10 +77,10 @@ the statement "no human review is claimed" above and below is no longer true.
 | The lockstep check itself | Mutation test, `scripts/mutate.py` | 40 planted RTL bugs, each must be detected (39 by the lockstep, one by the lane block tests) |
 | Lane, FIFO, host SPI | Formal, SymbiYosys, `scripts/formal.sh` (CI: `formal`) | 12 tasks, most unbounded |
 | The proofs themselves | `formal/teeth.py` | 27 planted bugs, each must make its task fail |
-| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 112 cocotb tests against independent bus models (10 of them with four protocols at once, section 9), see the table in section 5 |
+| Whole chip, protocols | `py test/run.py` (CI: `protocols`) | 113 cocotb tests against independent bus models (10 of them with four protocols at once, section 9), see the table in section 5 |
 | Lane on its own | `py test/run.py --blocks` (CI: `blocks`) | 35 cocotb tests of one lane against the golden model (`test/blocks/lane/`) |
 | Independent of our code | `py scripts/sigrok_check.py` (CI: `sigrok`), the `test_published.py` files | sigrok's protocol decoders on the pin levels, and published CRC / USB / Ethernet known answers: section 8 |
-| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 147 cocotb and block tests x 3 seeds (the CI run passes `--seed-base` = the run number, so the seeds change from run to run; a failure prints its seed) on Verilator with random initial values in every flop and memory: 0 failed |
+| Power-up state | `py scripts/randinit.py --seeds 3` (CI: `randinit`) | 148 cocotb and block tests x 3 seeds (the CI run passes `--seed-base` = the run number, so the seeds change from run to run; a failure prints its seed) on Verilator with random initial values in every flop and memory: 0 failed |
 | Structure | `bash scripts/structural_check.sh` (CI: `structural`) | Yosys checks: no multiple drivers, loops or latches, one clock, every async input (host SCK/MOSI/CS_n, `rst_n`, the protocol pins) only through its named synchroniser flop, unreset flops only from `scripts/noreset_allowlist.txt` |
 | Lint, coverage | `scripts/lint.sh`, `scripts/coverage.py` (CI: `lint`, `coverage`) | Verilator lint with commented waivers; coverage numbers in [COVERAGE.md](COVERAGE.md) |
 | Gate level, pre-layout | `py test/run.py --smoke --gl build/syn/slow_1p08V_125C/netlist.v` after `scripts/synth.sh` (CI: `gl_smoke`) | The 33 tests of `test/gl_tests.txt` on the synthesized netlist |
@@ -212,7 +212,7 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 |---|---|---|---|
 | `test_host.py` | 10: ID and version, register read/write, memory, restart rule, auto-increment, FIFOs and overflow, lane reset, IRQ pin, output routing, input routing | none | none (host port) |
 | `test_uart.py` | 10: TX at 9600, 115200, 1M and 3M and a fast case; RX at 9600, 115200, with +-2 % clock error and 400 ns jitter, with 1M/3M and TRACK; framing errors; auto-baud | `uart_tx`, `uart_rx`, `uart_autobaud` | `models/uart.py` |
-| `test_spi.py` | 9: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked), the lower bound of `CS_SETUP`, and the two documented rate limits (target at 6 MHz and lane to lane at 5 MHz must fail) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
+| `test_spi.py` | 10: controller modes and rates, flash JEDEC read, quad read, target, controller lane to target lane (first byte checked), the lower bound of `CS_SETUP`, and the two documented rate limits (target at 6 MHz and lane to lane at 5 MHz must fail) | `spi_ctrl`, `spi_target`, `qspi_read` | `models/spi.py` |
 | `test_i2c.py` | 9: controller, target, and both together, each at 100 kHz, 400 kHz and 1 MHz | `i2c_ctrl`, `i2c_target` | `models/i2c.py` |
 | `test_usb.py` | 10: enumeration, STALL and recovery, address and toggles, bad packets, bus reset, interrupt reports, stuffing, clock tolerance, jitter margin | `usb_ls_device` | `models/usb_ls.py` (USB host) |
 | `test_ethernet.py` | 11: TX frames, back to back, the largest frame at the default buffer (756 bytes), overflow and recovery, link pulses, RX frames, RX overflow, RX jitter margin, bad FCS, UDP, TX to RX loop | `eth_tx`, `eth_rx`, `eth_rx_buf` | `models/eth10.py` |
@@ -224,10 +224,10 @@ timing violations, and most call `check_no_late()` (asserts the `FAULT` register
 | `test_concurrent.py` | 10: four protocols at once on the four lanes, in nine combinations at nominal and maximum rates, with lane links, with reprogramming through the memory port, and a negative control (section 9) | `uart_tx`, `uart_rx`, `spi_ctrl`, `spi_target`, `i2c_ctrl`, `i2c_target`, `can`, `bridge_*`, `trigger_*` | `models/uart.py`, `models/spi.py`, `models/i2c.py`, `models/can.py` |
 | `test_can.py` | 24: RX at 500k, 1M and 125k with clock offsets; TX at three rates and at 1M with no clock error (edges within one clock cycle); no ACK; arbitration loss, win and loss on a late bit; CRC error; form and stuff error; back-to-back frames at 1M, 500k and 125k (4, 6 and 8 data bytes, late and drip-fed host bytes: LATE == 0, gap envelopes). The prefetch is also swept on the golden model by `sw/tests/test_can_fetch.py` (host byte spacing 1 to 150 cycles, idle / receiving / transmitting, arbitration loss, error frames, 6 and 8 data bytes) | `can` | `models/can.py` |
 
-(Counts are of `def test_*` functions in the files; they add up to the 112 that `py test/run.py` reports, with the 3 tests of `test_published.py`, section 8.)
+(Counts are of `def test_*` functions in the files; they add up to the 113 that `py test/run.py` reports, with the 3 tests of `test_published.py`, section 8.)
 The CI workflow `test.yaml` runs `test_host` (the Tiny Tapeout job); `verify.yaml` runs the rest.
 
-Result: CI job `verify`, entry `protocols` (`py test/run.py`): `112 tests, 0 failed` (878 s in the CI job on a 4-core runner, 179 s locally on an 18-core machine with another job running; `test_concurrent.py` alone, in one process, is 127 s and the longest module).
+Result: CI job `verify`, entry `protocols` (`py test/run.py`): `113 tests, 0 failed` (878 s in the CI job on a 4-core runner, 179 s locally on an 18-core machine with another job running; `test_concurrent.py` alone, in one process, is 127 s and the longest module).
 
 The models are independent in the sense above, but they are still written for this project. A test passing means the
 firmware agrees with a model of the protocol that another instance of the same AI wrote from its understanding of the
@@ -253,7 +253,7 @@ for `test_*.py` edits (a 45-minute hardening run each).
   sequence. Checked locally on the netlist of the `tt_submission` artifact of gds run 50563759669 (main, PR #7), with the
   PDK cell models of the container: 32 of 32 passed in 872 s (about 15 minutes), measured before the 33rd test (the concurrent one) was added; that test was not run on the post-layout netlist locally, only pre-layout (72 s in a 4-test parallel run), so the post-layout `gl_test` time grows by about that much.
 
-The whole suite as it was then (82 tests; it has 112 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
+The whole suite as it was then (82 tests; it has 113 now) was also run once on the synthesized netlist, 12 modules in parallel, to choose the list: 81 passed and `test_tx_back_to_back`
 failed. The cause was in the test, not the netlist: it watches the two Ethernet TX pins and measured gaps from every
 instant at which the differential level was 0. In a zero-delay gate-level simulation `uo2` can change one delta cycle before
 `uo3`, which shows as a level of 0 that lasts zero time. The test now keeps only the settled level of each instant, and passes
@@ -401,12 +401,22 @@ which were fixed in this PR, and one open issue:
 - **Fixed: `spi_ctrl.asm` made the SCK phase at a byte boundary 10 cycles instead of the half period.** Between two bytes of a
   frame the lane re-ran `sync 5`, so the phase before the next byte's first edge was 166.7 ns (10 cycles) at every configured rate
   (a period of 667 ns at a configured 1 MHz, a low phase of 167 ns instead of 5 us at 100 kHz). The next byte now
-  starts one half period after the last edge (`dly`, `dly`, `sync` sized from the half period; BE in the file). `test_spi.py`
-  checks every high and low phase the target saw against the configured half period (`check_half_periods`, in
-  `test_ctrl_modes`, `test_ctrl_rates` and the concurrent tests): measured minimum equal to the configured half period in all four modes at
-  100 kHz, 1, 2.5, 4 (a half period of 7.5 cycles), 5 and 7.5 MHz. With the old firmware `test_ctrl_modes`, `test_ctrl_rates` and
-  `test_nominal_controllers` fail (low 166.7 ns against 500 ns at 1 MHz). The model in the concurrent tests enforces the configured rate
-  again (the earlier version of this PR had loosened it to the 7.5 MHz maximum).
+  starts one half period after the last tick (two `dly` and a `sync` sized from the half period; up to 47 kHz, below it a `dly 254` /
+  `djnz` loop with a 16-bit round count, so the whole range down to a few hundred Hz assembles under `--strict`; BE in the file).
+  What the file guarantees: every SCK phase is at least the configured half period, to the clock cycle, and the idle phase
+  at a byte boundary is max(half period, 11 cycles): 11 cycles (183.3 ns) is the fastest path through the code, so above about
+  2.7 MHz the boundary is longer than the half period (183.3 ns at 4, 5 and 7.5 MHz). In the modes with CPHA=1 (1 and 3) a byte
+  ends with one more tick of hold (SCK is already idle), so the idle phase there is one half period longer: measured 2 x half
+  period at 100 kHz to 2.5 MHz, 316.7 ns at 4 MHz, 283.3 ns at 5 MHz and 250.0 ns at 7.5 MHz. `test_spi.py` checks every high
+  and low phase the target saw (`check_half_periods`): the minimum against the configured half period in `test_ctrl_modes`,
+  `test_ctrl_rates`, `test_ctrl_low_rates` (40 kHz and 20 kHz, the loop) and the concurrent tests, and where the host cannot
+  stall the controller (the frame is in the TX FIFO before the lane starts: `test_ctrl_rates`, `test_ctrl_low_rates`) also the
+  maximum: a phase inside a byte at most the half period rounded up, the byte boundary at most max(half period, 11 cycles) + 1 cycle
+  (+ the hold tick with CPHA=1). Measured with the final firmware: the phases inside a byte equal the half period in all four modes at 20 kHz, 40 kHz, 50 kHz, 100 kHz, 1 MHz and 2.5 MHz (7.5 MHz: 66.7 ns); the boundary equals it in modes 0 and 2 up to 2.5 MHz (200.0 ns at 2.5 MHz). With the old firmware `test_ctrl_modes`, `test_ctrl_rates` and `test_nominal_controllers` fail (low 166.7 ns against 500
+  ns at 1 MHz). The upper bound has teeth: 3 extra cycles (`dly 3` before the `sync`) in the two-`dly` block fail `test_ctrl_rates` (50
+  ns too long at 100 kHz), in the loop block `test_ctrl_low_rates` (12 549.5 ns against a limit of 12 516.2 at 40 kHz). With one
+  host stall (7.5 MHz, frame sent while the lane runs) the boundary reaches 916 ns, which is why the bound is not applied in the concurrent tests.
+  The model in the concurrent tests enforces the configured rate again (the earlier version of this PR had loosened it to the 7.5 MHz maximum).
 - **Open: `uart_rx.asm` loses data silently when the RX FIFO is full.** The firmware stalls on `push` into a full FIFO, restarts on the
   next start bit and sets no flag (`LATE` and `FAULT` stay 0): a host that does not drain the lane in time loses bytes without any
   indication. `test_starved_lane_loses_data_and_the_others_do_not` demonstrates it. Fixing it needs an RTL change (an overflow flag
@@ -463,7 +473,7 @@ on every push (`.github/workflows/verify.yaml` and the others named above).
 ```
 . scripts/env.sh
 (cd sw && python3 -m unittest discover -s tests)   # 187 tests
-py test/run.py                                     # 112 protocol tests
+py test/run.py                                     # 113 protocol tests
 py test/run.py --blocks                            # 35 lane block tests
 py scripts/sigrok_check.py                         # needs sigrok-cli; about 3.5 minutes
 py scripts/lockstep.py --seeds 64 --cycles 8000
