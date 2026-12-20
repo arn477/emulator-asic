@@ -20,8 +20,8 @@
   "CLOCK_PERIOD": 16.6,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.2,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.15,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
@@ -33,10 +33,18 @@
 
   "//": "======== IHP SRAM macro (RM_IHPSG13_1P_256x16_c2_bm_bist) ========",
 
-  "//": "Insert the Project.ExtendPowerStripes step (librelane_plugin_sram_pdn.py) after the PDN generator.",
+  "//": "Insert the Project.ExtendPowerStripes step (librelane_plugin_sram_pdn.py) after the PDN generator, the final power-grid",
+  "//": "check after it, and a second post-GRT design repair after the post-GRT timing repair (whose buffering and buffer removal",
+  "//": "leave a few nets over the fanout limit that the first repair, which runs before it, had fixed).",
   "meta": {
     "flow": "SramClassic",
-    "substituting_steps": { "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes" }
+    "substituting_steps": {
+      "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
+      "+Odb.RemovePDNObstructions": "Project.CheckExtendedPowerGrid",
+      "+OpenROAD.ResizerTimingPostGRT": "Project.RepairDesignPostAntenna",
+      "OpenROAD.IRDropReport": "Project.IRDropReport",
+      "+Project.IRDropReport": "Project.IRDropReportBestCase"
+    }
   },
 
   "//": "Macro views straight from the PDK (sg13cmos5l_sram is a link to sg13g2_sram).",
@@ -88,16 +96,31 @@
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "//": "Optional: extra power stripe pairs over the SRAM's bit-cell arrays, for better power delivery to the macro.",
   "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
-  "//": "pdngen checks the SRAM's power connections before ExtendPowerStripes makes them, so errors are expected at this stage.",
-  "ERROR_ON_PDN_VIOLATIONS": 0,
+  "//": "pdngen checks the SRAM's power connections before ExtendPowerStripes makes them, so its own count",
+  "//": "(12430 at that step) is not the final grid. Project.CheckExtendedPowerGrid repeats the PSM check after",
+  "//": "ExtendPowerStripes and replaces that metric; Checker.PowerGridViolations (ERROR_ON_PDN_VIOLATIONS, on by",
+  "//": "default) then fails the flow on any unconnected power shape of the final grid.",
 
-  "//": "Magic DRC flags many errors inside the SRAM macro (seen in the SG13G2 SRAM projects).",
-  "//": "The Tiny Tapeout precheck runs the full KLayout DRC deck on the final GDS instead.",
+  "//": "Magic DRC stays off, with a measured reason: on the finished layout it reports 260553 errors (about one hour of",
+  "//": "single-thread Magic time), every one of them inside the footprint of an SRAM macro and none anywhere else. They are",
+  "//": "the PDK's macro GDS read through Magic's rule deck (no overlap between its own subcells, M2.d minimum area on",
+  "//": "its internal Metal2, latch-up tie extension, NW.d/Cnt.c exceptions), not layout problems of this design. The Tiny",
+  "//": "Tapeout precheck runs the full KLayout DRC deck on the whole chip, macros included, and that passes.",
   "RUN_MAGIC_DRC": 0,
 
-  "//": "Magic extracts the SRAM from its LEF abstract, so the power stripes crossing the macro's",
-  "//": "Metal4 obstruction show up as illegal overlaps (there is no metal there in the GDS).",
-  "ERROR_ON_ILLEGAL_OVERLAPS": 0,
+  "//": "IR drop. The tile DEF has no power-pin geometry, so where the supply enters is an assumption and the result is a",
+  "//": "bound, not a measurement. Project.IRDropReport runs the PESSIMISTIC set (VSRC_LOC_FILES): an ideal 1.2 V / 0 V tap at",
+  "//": "ONE end (the bottom, y = 3.8) of every full-height Metal4 stripe; the gate (scripts/check_pd_metrics.py) uses it for",
+  "//": "VPWR and VGND. Project.IRDropReportBestCase runs the BEST-CASE set: taps at both ends of every stripe (the least IR",
+  "//": "drop this grid can show). Typical corner, which IRDropReport uses. Regenerate: scripts/gen_vsrc.tcl; docs/DESIGN.md s.8.",
+  "VSRC_LOC_FILES": {
+    "VPWR": "dir::vsrc_VPWR.loc",
+    "VGND": "dir::vsrc_VGND.loc"
+  },
+  "IRDROP_BESTCASE_VSRC_LOC_FILES": {
+    "VPWR": "dir::vsrc_bestcase_VPWR.loc",
+    "VGND": "dir::vsrc_bestcase_VGND.loc"
+  },
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
@@ -143,6 +166,55 @@
   "RUN_POST_GRT_RESIZER_TIMING": true,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 4.0,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 4.0,
+
+  "//": "Wire RC for the resizer. The PDK gives LibreLane no LAYERS_RC, so the resizer's 'Rt. Layer RC Values' and 'Via R",
+  "//": "Values' tables (step 14 DumpRCValues) were all zero: repair_design saw wires and vias with no resistance (the estimate",
+  "//": "it uses elsewhere is the tech LEF's, about 40 % under the extracted capacitance). repair_design therefore never buffered a",
+  "//": "long net (231 slow-corner max-slew violations on the SRAM A_DIN/A_ADDR pins, weak a21oi_1 drivers on 300 um",
+  "//": "nets), and placement/GRT timing was about 3 ns optimistic. Values: least-squares fit of the extracted SPEF",
+  "//": "(OpenRCX, step 58) against the routed length per layer: C 0.153 / 0.177 / 0.120 fF/um on M2 / M3 / M4 and R 0.515",
+  "//": "ohm/um (= the LEF's RPERSQ 0.103 / width 0.20, which the fit confirms); reproduce with scripts/fit_layer_rc.py. Metal1",
+  "//": "R is the LEF's (0.135 / 0.16); Metal1 C is not fitted because signals are not routed on Metal1 (RT_MIN_LAYER Metal2),",
+  "//": "it is set equal to Metal2's. Vias: the LEF's cut resistance. Units: kOhm/um, pF/um, kOhm per cut.",
+  "LAYERS_RC": {
+    "*": {
+      "Metal1": { "res": 0.0008437, "cap": 0.000153 },
+      "Metal2": { "res": 0.000515, "cap": 0.000153 },
+      "Metal3": { "res": 0.000515, "cap": 0.000177 },
+      "Metal4": { "res": 0.000515, "cap": 0.000120 }
+    }
+  },
+  "VIAS_R": {
+    "*": {
+      "Cont": { "res": 0.022 },
+      "Via1": { "res": 0.02 },
+      "Via2": { "res": 0.02 },
+      "Via3": { "res": 0.02 }
+    }
+  },
+
+  "//": "The resizer repairs slew and cap in the corner where a net is worst, but with its own wire model and the",
+  "//": "global-route parasitics, which are below the final extraction. A 60 % margin (repair to 40 % of the limit) is used,",
+  "//": "and the repair is repeated after global routing. The SRAM inputs have the",
+  "//": "tightest limit (0.6 ns slow corner) and are driven from minimum-size gates across the die.",
+  "DESIGN_REPAIR_MAX_SLEW_PCT": 60,
+  "DESIGN_REPAIR_MAX_CAP_PCT": 60,
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 70,
+  "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 70,
+  "//": "The standard-cell libraries' own max_fanout is 8 and STA checks that, but the PDK sets the design limit the resizer",
+  "//": "repairs to 10, so nets reached 9-16. Use the library's 8. The antenna repair (step RepairAntennas) then puts a diode",
+  "//": "on a net, STA counts the diode as a load and the resizer does not, so a net with 8 logic loads plus a diode is a",
+  "//": "violation the resizer cannot see. Project.RepairDesignPostAntenna therefore repairs to 8 less ANTENNA_DIODE_FANOUT_RESERVE",
+  "//": "(1) while the SDC and STA keep 8 (docs/DESIGN.md section 8).",
+  "MAX_FANOUT_CONSTRAINT": 8,
+  "ANTENNA_DIODE_FANOUT_RESERVE": 1,
+
+  "//": "The flow's checkers only looked at one corner for setup and none for max slew / max cap (they were",
+  "//": "warnings). Fail on a violation in any corner.",
+  "SETUP_VIOLATION_CORNERS": ["*"],
+  "MAX_SLEW_VIOLATION_CORNERS": ["*"],
+  "MAX_CAP_VIOLATION_CORNERS": ["*"],
 
   "//": "Don't generate power rings",
   "FP_PDN_MULTILAYER": 0,

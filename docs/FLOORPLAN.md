@@ -26,10 +26,53 @@ the top edge in `FS`. The eight macros take 0.225 mm2.
 - The instance names in `src/config.json` are `u_core.u_mem<lane>.bank<0|1>`. The memories are written out, not generated, so
   the names have no brackets to escape.
 
-Status: place and route passes in the Tiny Tapeout flow (`gds`, `precheck`, `gl_test`; results in [DESIGN.md](DESIGN.md#8-implementation-numbers)), with this floorplan. The first run failed in `OpenROAD.IRDropReport` with 72 PSM-0043 and PSM-0069:
-the macro LEF has a Metal4 OBS band (y 39.085-45.205) between the `VDD!` and `VDDARRAY!` segments of each power column, with no metal
-under it in the GDS, and the stripes that feed both segments cross it. `SramClassic` (`librelane_plugin_sram_pdn.py`,
-`trim_sram_lef.py`, selected by `meta.flow` in `src/config.json`) hands LibreLane a LEF copy with the power columns cut out of that band, and the check passes.
+Status: place and route passes in the Tiny Tapeout flow (`gds`, `precheck`, `gl_test`; results in [DESIGN.md](DESIGN.md#8-implementation-numbers)), with this floorplan.
+
+## SRAM power: ExtendPowerStripes, and the LEF trim on top of it
+
+The competition brief says to fix the SRAM power stripes with `ExtendPowerStripes` and not to edit only the LEF. Both are done, and
+they do different jobs:
+
+- **`Project.ExtendPowerStripes`** (`librelane_plugin_sram_pdn.py`, `odb_stripes.py`) is the fix the brief asks for: the tile's Metal4
+  power stripes are extended over every macro and land on the macro's own power columns, so the SRAM is powered by real metal in the
+  layout. Without it the macros would not be connected to the grid at all (6375 + 6055 PSM violations after `pdngen`).
+- **`trim_sram_lef.py`** is an additional correction of a conservative PDK abstract. The macro LEF has a Metal4 OBS band (y 39.085-45.205)
+  between the `VDD!` and `VDDARRAY!` segments of each power column, and the extended stripes that feed both segments cross it. OpenROAD's
+  power-grid check treats every OBS shape as metal, so the first run failed in `OpenROAD.IRDropReport` with 72 PSM-0043 and PSM-0069
+  (a short between the stripe and the "obstruction"), although the GDS has no metal there. `SramClassic` hands LibreLane a LEF copy in
+  which the power columns are cut out of that band (275 um2 of OBS, x 4.26..232.54 um). Pins are unchanged. The stripes, and the
+  real metal of the macro that they connect to, are untouched; the trim removes only an obstruction that covers no metal.
+- **The trim is checked against the GDS in CI.** `scripts/check_lef_trim.py` (job `lef_trim_guard`) recomputes the removed area from the
+  PDK's LEF and intersects it with the macro's flattened GDS: Metal4 (50/0), Via3 (49/0), Via4 and Metal5 inside it must all be empty
+  (measured: 0.000 um2 of Metal4 and of Via3), the removed area must not be empty, and the PIN sections must be unchanged. It reads
+  `RM_IHPSG13_1P_256x16_c2_bm_bist` at IHP-Open-PDK `e73adb40...`, the version the gds job's LibreLane 3.1.0rc1 installs through ciel. The
+  devcontainer and `gl_smoke` pin `b1dafc43...` (they carry no SRAM views); the guard checks that the macro's GDS and LEF are the same
+  blobs at both commits, so the pins cannot drift apart for this macro unnoticed. If a PDK update changes the abstract, the guard fails
+  rather than the trim silently removing something real.
+
+The approach (the LEF trim, the stripe extension and the `SramClassic` flow) is taken from Ken Pettit's
+[kdp1965/ihp-um-janestreet-prism](https://github.com/kdp1965/ihp-um-janestreet-prism), the project the brief cites; the files say so in their headers.
+
+## Power-grid checks
+
+- **Connectivity.** `OpenROAD.GeneratePDN` runs a PSM connectivity check right after `pdngen`, before `ExtendPowerStripes` has connected the
+  macros, so the 12430 violations it records are an artefact of checking too early (6375 on VPWR, 6055 on VGND: every macro `VDD!`,
+  `VDDARRAY!` and `VSS!` pin is still unconnected then). `Project.CheckExtendedPowerGrid` runs the same check after `ExtendPowerStripes`, replaces
+  the metric, and `Checker.PowerGridViolations` (`ERROR_ON_PDN_VIOLATIONS`, back to its default of on) gates on it: the count is 0, and
+  `IRDropReport` reports "All shapes on net VPWR/VGND are connected" (PSM-0040).
+  The check cannot mask its own failure: `scripts/pdn_final_check.tcl` writes a net's error report only after `check_power_grid` returned and
+  exits non-zero if it raised (demonstrated by pointing it at a net that does not exist: PSM-0028, exit status 1, no report), and
+  the Python side (`scripts/pdn_grid_status.py`, self-tested in `lef_trim_guard`) counts a net as a violation unless its report exists and the log
+  holds OpenROAD's own "PSM-0040 All shapes on net ... are connected" line for that net, VPWR and VGND alike.
+- **IR drop is a bound, not a measurement.** `VSRC_LOC_FILES` was unset, so PSM used the whole top layer as the supply and gave 0.01 % drop and a 0 V
+  "supply" on VGND. The tile's power pins carry no geometry in Tiny Tapeout's tile DEF (`tt_block_8x4_pgvdd.def` has VPWR/VGND special nets
+  only), so where the shuttle's top level feeds these stripes is not known here, and no choice of source locations is conservative by
+  construction. Two ideal-source sets are therefore reported, both generated from the final ODB by `scripts/gen_vsrc.tcl`
+  (a 2 um tap on every full-height Metal4 stripe): sources at **both ends** of each stripe (`src/vsrc_bestcase_*.loc`), the least drop this
+  grid can show, which is a best case and not a conservative one; and at **one end only**, the bottom (`src/vsrc_VPWR.loc`, `src/vsrc_VGND.loc`), the
+  pessimistic bound that `VSRC_LOC_FILES` points to, so it is what `Project.IRDropReport` and the CI gate use. Feeding from the top end
+  instead gives a smaller drop (2.05 / 2.09 mV against 2.78 / 2.79 on the final layout of the first signoff run). Both nets are in the gate and in `metrics.json`. The numbers are in
+  [DESIGN.md](DESIGN.md#8-implementation-numbers).
 
 ## Local place and route
 
@@ -49,4 +92,4 @@ scripts/harden_local.sh check          # only the connectivity check on runs/loc
 ```
 
 `TAG=x` uses `runs/x`. The check (`scripts/pdn_check.tcl`, `check_power_grid`) reports the same PSM-0043 / PSM-0069 as the
-IRDropReport step: with `meta.flow` set back to `Classic` it reproduces the 72 shorts, with `SramClassic` both nets are connected.
+IRDropReport step: with `meta.flow` set back to `Classic` it reproduces the 72 shorts, with `SramClassic` both nets are connected. The `pdn` target stops after `ExtendPowerStripes`; the full flow also runs `Project.CheckExtendedPowerGrid`.

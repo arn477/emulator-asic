@@ -249,6 +249,8 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | Path | Contents |
 |---|---|
 | `src/config.json`, `src/pdn_cfg.tcl`, `librelane_plugin_sram_pdn.py`, `odb_stripes.py`, `trim_sram_lef.py` | LibreLane flow settings, SRAM macro placement, the custom power-grid step and the `SramClassic` flow, which uses a trimmed SRAM LEF |
+| `scripts/check_lef_trim.py`, `scripts/check_pd_metrics.py`, `scripts/pdn_final_check.tcl`, `scripts/pdn_grid_status.py`, `scripts/repair_design_post_antenna.tcl`, `scripts/gen_vsrc.tcl`, `src/vsrc_*.loc` | LEF-trim guard against the SRAM GDS; metrics gate for the hardening run; final power-grid check step and its status logic; post-antenna design repair; IR-drop voltage-source files (pessimistic and best case) and their generator |
+| `scripts/fit_layer_rc.py`, `scripts/magic_drc_summary.py`, `docs/magic_drc_summary.txt` | Reproducible fit of the resizer's wire RC (`LAYERS_RC`) from the extracted SPEF; per-rule summary and macro-containment check of the Magic DRC report |
 | `scripts/harden_local.sh`, `scripts/pdn_check.tcl` | Local hardening with LibreLane in Docker: `pdn` (power-grid check in minutes), `place`, `full`, `resume` (see `docs/FLOORPLAN.md`) |
 | `scripts/synth.sh`, `scripts/abc.constr` | Synthesis estimate on the IHP cells (area, pre-layout delay) |
 | `scripts/filelist.py` | Prints the RTL file list from `info.yaml`; `--check` validates the subsets used elsewhere |
@@ -261,18 +263,24 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `pyproject.toml`, `uv.lock` | Python dependencies (uv). `test/requirements.txt` is generated from the lock (`scripts/check_requirements.sh`). |
 | `.devcontainer/` | Container with every tool needed to build and verify (OSS CAD Suite, Icarus 13, cocotb, IHP cell views) and `versions.env`, the one file of tool pins shared with CI |
 | `scripts/env.sh` | Puts the tools on `PATH` and defines `py` |
-| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 Yosys synthesis check and self-test simulation), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate` |
+| `.github/workflows/` | Tiny Tapeout jobs (`test`, `gds`, `docs`) and ours: `fpga` (Basys3 Yosys synthesis check and self-test simulation), `verify` (unit, protocols, blocks, lockstep, mutation, formal, randinit, structural), `lint`, `coverage`, `gl_smoke`, `synth_gate`, `lef_trim_guard` (SRAM LEF trim against the macro GDS), and `pd_gate` (inside `gds.yaml`: metrics gate on the hardening run) |
 
 ## Limits
 
-- **Post-layout results come from CI, not from a signoff-grade review.** The Tiny Tapeout `gds`, `precheck` (full DRC) and
-  `gl_test` jobs pass at `CLOCK_PERIOD` 16.6 ns (60 MHz): run 50556848746 on the head of PR #7, whose `src/config.json` is the
-  one on `main` (`gh run view 50556848746 --repo arn477/emulator-asic`). Worst setup slack is +1.896 ns in the slow corner
-  (1.08 V, 125 C), +7.48 ns typical and +10.73 ns fast. Worst hold slack is +0.10 ns (fast corner; +0.29 typical, +0.61
-  slow). Those are the flow's own STA numbers with extracted parasitics. They have not been cross-checked with another STA
-  tool, and the closure relies on tightened resizer settings (see [docs/DESIGN.md](docs/DESIGN.md#8-implementation-numbers)).
+- **Post-layout results come from CI, not from a signoff-grade review.** The Tiny Tapeout `gds`, `precheck` (full KLayout DRC)
+  and `gl_test` jobs, and our `pd_gate` (below), pass at `CLOCK_PERIOD` 16.6 ns (60 MHz): run 50606838600 of PR #17
+  (`gh run view 50606838600 --repo arn477/emulator-asic`). Worst setup slack is +2.45 ns in the slow corner (1.08 V, 125 C), +7.80 ns
+  typical and +10.81 ns fast. Worst hold slack is +0.13 ns (fast corner; +0.34 typical, +0.72 slow). Max-slew, max-cap and
+  max-fanout violations are 0 in all three corners, LVS is clean and the power grid is connected. IR drop is a bound, not a
+  measurement, because the tile DEF has no power-pin geometry: 2.8 mV (0.23 %) on VPWR and on VGND with an ideal source at one
+  end of each stripe (gated), 0.7 / 0.8 mV with sources at both ends (best case). The earlier figures (run 50563759669) had 231 slow-corner
+  slew violations that `design__violations` did not show; the cause (the resizer's wire tables were all zero) and the fix are in
+  [docs/DESIGN.md](docs/DESIGN.md#8-implementation-numbers), which also explains the fanout fix (antenna diodes count as loads in STA). Those are the flow's own STA numbers with extracted parasitics. They have not been cross-checked with another STA
+  tool, and the closure relies on tightened resizer settings. Magic DRC is off (measured locally: 260553 errors, every one inside an SRAM
+  macro footprint; per-rule summary in `docs/magic_drc_summary.txt`); the precheck's KLayout DRC covers the whole chip. The CI job `pd_gate` fails on any slew, cap or fanout violation,
+  setup or hold below a floor, or LVS, power-grid or IR-drop (VPWR or VGND) failure, so tool drift cannot erase this unnoticed.
   The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
-- **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 51.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
+- **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 56.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
   (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
   cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.
 - **No silicon and no real-device test.** All protocol tests run against Python models of the other end, written for
@@ -290,6 +298,13 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 - **The USB device does not resend a report whose ACK was lost**, and answers string requests with STALL.
 - **Host SPI is at most clk/8** (7.5 MHz at 60 MHz).
 - `info.yaml` has an empty `discord` field.
+
+## Credits
+
+The SRAM power-grid method (extending the tile's Metal4 stripes over the macros, the trimmed-LEF `SramClassic` flow, and the
+Python/LibreLane plugin structure) is adapted from Ken Pettit's
+[kdp1965/ihp-um-janestreet-prism](https://github.com/kdp1965/ihp-um-janestreet-prism) (Apache-2.0), the project the competition brief
+cites. The headers of `librelane_plugin_sram_pdn.py`, `odb_stripes.py` and `trim_sram_lef.py` say which parts.
 
 ## Use of AI tools
 
