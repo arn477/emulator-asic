@@ -12,6 +12,11 @@ Tiny Tapeout flow (GDS, precheck including DRC, and the gate-level test on the p
 be viewed in 3D at <https://arn477.github.io/emulator-asic/>. No silicon exists and nothing has been tested against a real
 device (see [docs/VERIFICATION.md](docs/VERIFICATION.md)).
 
+**Adding a protocol:** [docs/NEW_PROTOCOL.md](docs/NEW_PROTOCOL.md) is a reproducible walkthrough that adds DMX512 (not in `fw/`
+before) from the spec: timing table, 38 words of firmware, the assembler's slack report, a deliberately too-tight build that the
+checker rejects and that sets `LATE` when run anyway (and the 12 Mbaud build that it accepts, which does not), an independent model, a cocotb test and a sigrok cross-check. No RTL or
+toolchain change was needed.
+
 ## What is different from a PIO-style state machine
 
 The RP2040 PIO is the obvious comparison: small programmable engines that shift bits on pins. Metronome keeps that
@@ -196,10 +201,11 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | PS/2 host | `ps2_host.asm` | 1 | 111 | `test_misc.py` | |
 | 1-Wire master | `onewire.asm` | 1 | 95 | `test_misc.py` | standard speed |
 | WS2812 LED driver | `ws2812.asm` | 1 | 25 | `test_misc.py` | 800 kHz |
+| DMX512-A controller | `dmx512.asm` | 1 | 38 | `test_dmx512.py` | 250 kbaud, break 100 us, MAB 16 us, packets of any length up to 513 bytes (the 513-byte packet is exercised only in the sigrok scenario; the cocotb tests use up to 101), padded to the 1204 us minimum; [walkthrough](docs/NEW_PROTOCOL.md) |
 | CAN 2.0A node | `can.asm` | 1 | 480 | `test_can.py`, `sw/tests/test_can_fetch.py` (prefetch byte-spacing sweeps on the golden model) | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
-All 93 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-83 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 22 firmware files assemble with no timing error and no
+All 97 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
+87 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
 loop is bounded (`.bound`). The next-frame prefetch is split into a header part and data parts, each inside one tick interval of the
 intermission and no pop inside a tick window waits for the host, so every `@` has non-negative slack at all supported rates. The cost: with 5 or 6 data bytes the next SOF can start up to 0.5 bit after the 3-bit intermission, and with 7 or 8 bytes it waits for the host to push them (the TX FIFO holds 8 entries); CAN only fixes a minimum intermission.
@@ -224,7 +230,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
 | `src/` | RTL: `isa.sv` (package), `lane.sv`, `lane_mem.sv`, `sync_fifo.sv`, `host_spi.sv`, `metronome_core.sv`, `tt_um_metronome.sv`, `sram_bb.v` (SRAM macro blackbox). `info.yaml` `source_files` is the single file list. |
 | `sw/metronome/` | Toolchain (the `metronome` Python package): `asm.py` assembler, `timing.py` static timing checker, `disasm.py`, `model.py` golden model, `isa.py` encodings, `regs.py` host register map, `gen_docs.py` (generates the tables in `docs/ISA.md`) |
 | `fw/` | Example firmware, one `.asm` file per lane program |
-| `docs/` | `ISA.md` (normative spec), `ASM.md`, `DESIGN.md`, `FLOORPLAN.md`, `info.md` (TT datasheet) |
+| `docs/` | `ISA.md` (normative spec), `ASM.md`, `NEW_PROTOCOL.md` (how to add a protocol), `DESIGN.md`, `FLOORPLAN.md`, `info.md` (TT datasheet) |
 
 **Verification: what shows it works** (write-up in `docs/VERIFICATION.md`, numbers in `docs/COVERAGE.md`)
 
