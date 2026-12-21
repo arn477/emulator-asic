@@ -109,6 +109,7 @@ class SpiTarget:
         self.min_period_ns = self.min_high_ns = self.min_low_ns = None
         self.phases = []        # (index in the frame, width in ns) of every SCK phase between two edges
         self._edges = 0
+        self.cs_hold_ns = []     # last SCK edge of a frame to CS_n high
         self._cs_low = False
         self._last_din_t = None
         self._last_sample_t = None
@@ -199,6 +200,8 @@ class SpiTarget:
                 self._drive_chunk()
         else:
             if self._cs_low:
+                if self._edge_t is not None:
+                    self.cs_hold_ns.append((t - self._edge_t) / 1000.0)
                 self.partial.append(self._chunks)
                 self.transactions.append(self._txn)
                 for p in self._all_out:

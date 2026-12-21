@@ -69,18 +69,22 @@ def check_half_periods(tgt, hz, what="", upper=False):
     counts just below and just above the exact value, so the bound is the whole cycles below it.
     upper=True also bounds them from above (only where the host cannot stall the controller): a phase inside a byte is at most
     the half period rounded up, the idle phase at a byte boundary (every 16th phase) at most max(half period rounded up, 11 cycles = the
-    fastest path through spi_ctrl.asm), and in the modes with CPHA=1 plus the tick of hold that ends such a byte."""
+    fastest path through spi_ctrl.asm; 12 with CPHA=1), the same in all four modes."""
     half_cycles = 30_000_000 / hz            # CLK / (2 * SCK_HZ), clock 60 MHz
     ck = CLK_PS / 1000.0
     floor_ns = int(half_cycles + 1e-9) * ck
     assert tgt.min_high_ns is not None and tgt.min_low_ns is not None, "no SCK phase was measured"
     assert tgt.min_high_ns >= floor_ns - 0.05 and tgt.min_low_ns >= floor_ns - 0.05, \
         f"{what}{hz} Hz: SCK high {tgt.min_high_ns:.1f} ns / low {tgt.min_low_ns:.1f} ns, configured half period {half_cycles * CLK_PS / 1000:.1f} ns"
+    # CS_n stays low at least one half period after the last SCK edge of a frame (two with CPHA=1: the tick of hold)
+    assert tgt.cs_hold_ns, f"{what}{hz} Hz: no frame end was measured"
+    assert min(tgt.cs_hold_ns) >= floor_ns - 0.05, \
+        f"{what}{hz} Hz: CS_n high {min(tgt.cs_hold_ns):.1f} ns after the last SCK edge, configured half period {half_cycles * ck:.1f} ns"
     if not upper:
         return
     ceil_cycles = int(half_cycles - 1e-9) + 1
     inner_ns = ceil_cycles * ck + 0.05
-    boundary_ns = (max(ceil_cycles, 11) + (ceil_cycles if tgt.cpha else 0)) * ck + 0.05
+    boundary_ns = max(ceil_cycles, 11 + tgt.cpha) * ck + 0.05
     assert any(i % 16 == 0 and i > 0 for i, _ in tgt.phases), f"{what}{hz} Hz: no byte boundary was measured"
     for i, w in tgt.phases:
         edge = i % 16 == 0 and i > 0
@@ -123,7 +127,7 @@ async def ctrl_generic(c, mode, hz, n, seed, frames=1):
     tgt._task.cancel()
     bnd = [w for i, w in tgt.phases if i % 16 == 0 and i > 0]
     if bnd:
-        c.dut._log.info(f"mode {mode} {hz} Hz: byte boundary idle phase {min(bnd):.1f}..{max(bnd):.1f} ns, half period {30e6 / hz * CLK_PS / 1000:.1f} ns")
+        c.dut._log.info(f"mode {mode} {hz} Hz: byte boundary idle phase {min(bnd):.1f}..{max(bnd):.1f} ns, half period {30e6 / hz * CLK_PS / 1000:.1f} ns, CS_n high {min(tgt.cs_hold_ns):.1f} ns after the last edge")
     check_half_periods(tgt, hz, f"mode {mode} ", upper=preload and frames == 1 and n > 1)
     await c.check_no_late()
     return tgt

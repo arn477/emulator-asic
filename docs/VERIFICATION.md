@@ -406,18 +406,18 @@ which were fixed in this PR, and one open issue:
   the file). The range assembles under `--strict` from 458 Hz (CLK / 131072: the half period has to fit the 16-bit PERIOD register);
   below that the assembler stops on the constant `SCK_HZ_BELOW_MINIMUM_CLK_DIV_131072` ("division by zero" at its line, as there is no assert
   directive). What the file guarantees: every SCK phase is at least the configured half period, to the clock cycle, and the idle phase
-  at a byte boundary is max(half period, 11 cycles): 11 cycles (183.3 ns) is the fastest path through the code, so above about
-  2.7 MHz the boundary is longer than the half period (183.3 ns at 4, 5 and 7.5 MHz). In the modes with CPHA=1 (1 and 3) the idle phase is
-  one half period longer on every non-last byte: the byte ends with a tick of hold (`done` runs `@tgl` before `br !tag`). That comes from
-  how this code is laid out, not from the protocol. On `main` the hold tick was there too, followed by the 10-cycle restart, so the idle phase was half a period + 10 cycles; it is
-  now twice the half period at the slower rates, so the byte rate in modes 1 and 3 is lower than on `main` (not changed here, open). Measured: 2 x half
-  period at 100 kHz to 2.5 MHz, 316.7 ns at 4 MHz, 283.3 ns at 5 MHz and 250.0 ns at 7.5 MHz. `test_spi.py` checks every high
+  at a byte boundary is max(half period, 11 cycles; 12 in modes 1 and 3): 11 cycles (183.3 ns) is the fastest path through the code, so above about
+  2.7 MHz the boundary is longer than the half period (183.3 ns at 4, 5 and 7.5 MHz in modes 0 and 2, 200.0 ns in modes 1 and 3, whose bit-counter branch is not
+  folded into the edge instruction). The tick of hold before CS_n rises is run only after the last byte of a frame, in all four modes (`done1`):
+  an earlier version ran it after every byte in modes 1 and 3, which doubled the idle phase there (as `main` did, on top of its 10 cycles of restart), a byte-rate loss at slow SCK
+  that came from the code layout, not from SPI. CS_n rises one half period after the last edge in modes 0 and 2 and two in modes 1 and 3 (`check_half_periods`: at least one
+  half period, measured 66.7 ns at 7.5 MHz in mode 0 and 133.3 ns in mode 1; 500.0 and 1000.0 ns at 1 MHz). `test_spi.py` checks every high
   and low phase the target saw (`check_half_periods`): the minimum against the configured half period in `test_ctrl_modes`,
   `test_ctrl_rates`, `test_ctrl_low_rates` (40, 20, 33.333 and 12.345 kHz, the loop), `test_ctrl_switch_between_dly_and_loop` (delay of 509
   to 514 cycles, 46.56 to 46.9 kHz, modes 0 and 1) and the concurrent tests; and where the host cannot
   stall the controller (the frame is in the TX FIFO before the lane starts: those four tests but `test_ctrl_modes`) also the
   maximum, with no slack: a phase inside a byte at most the half period rounded up, the byte boundary at most max(half period
-  rounded up, 11 cycles) (+ the hold tick with CPHA=1). Every boundary measured equals that bound exactly (for example 10 732.9 ns at 46.6 kHz, 49 998.0 ns at 20 kHz in mode 3).
+  rounded up, 11 cycles; 12 in modes 1 and 3), the same bound in all four modes. Every boundary measured equals that bound exactly (for example 10 732.9 ns at 46.6 kHz in modes 0 and 1, 24 999.0 ns at 20 kHz in mode 3). With the hold tick back after every byte, `test_ctrl_rates` (mode 1, 2.5 MHz: 400.0 ns against 200.0), `test_ctrl_low_rates` and `test_ctrl_switch_between_dly_and_loop` fail.
   Measured with the final firmware: the phases inside a byte equal the half period in all four modes at 20 kHz, 40 kHz, 50 kHz, 100 kHz, 1 MHz and 2.5 MHz (7.5 MHz: 66.7 ns); the boundary equals it in modes 0 and 2 up to 2.5 MHz (200.0 ns at 2.5 MHz).
   With the old firmware `test_ctrl_modes`, `test_ctrl_rates` and `test_nominal_controllers` fail (low 166.7 ns against 500
   ns at 1 MHz). The upper bound has teeth: 3 extra cycles (`dly 3` before the `sync`) in the two-`dly` block fail `test_ctrl_rates` (50

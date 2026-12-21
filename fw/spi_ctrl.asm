@@ -38,14 +38,14 @@
 ; restarted with SYNC (the FIFO may have stalled), whose phase takes 5..127 cycles, so a long half period is made up with
 ; delays before it. BE is the number of cycles from the last edge to the first of them (measured: test_spi.py checks every
 ; half period against the configured one). At rates where the half period is shorter than BE + 7 the boundary is longer
-; than a half period (the fastest path through the code): the idle phase at the boundary is max(half period, BE + 7 = 11 cycles).
-; With CPHA=1 the byte ends with the tick of hold (`done`, before `br !tag`), so the idle phase there is one half period longer;
-; that is how this code is laid out, not something SPI needs.
+; than a half period (the fastest path through the code): the idle phase at the boundary is max(half period, BE + 7 cycles), i.e. 11
+; cycles (12 with CPHA=1, where the branch on the bit counter is not folded into the edge instruction). The tick of hold
+; before CS_n rises is only run after the last byte of a frame (`done1`), never between two bytes.
 ; Up to BR = 510 cycles of delay (SCK from about 47 kHz up) two DLYs (BA + BB, 1..255 each) do it. Below that a loop does:
 ; LDI + LDIH (2 cycles), NL rounds of DLY 254 + DJNZ (255 cycles each) and a last DLY of SR cycles; the assembler picks the
 ; block, the other one is not reached (no run-time test, so the fast path costs nothing extra).
 .equ HC     (PER + ((FRC + 255) >> 8))               ; half period in whole cycles, rounded up
-.equ BE     4
+.equ BE     (4 + CPHA)                               ; CPHA=1 has the branch on BD in front of the one on TAG
 .equ BW     (HC - BE)                                ; cycles to fill from the first DLY to the next tick
 .equ BM     (5 + ((BW - 2 - 5) & ~((BW - 2 - 5) >> 16)))            ; max(BW - 2, 5)
 .equ BP     (127 + ((BM - 127) & ((BM - 127) >> 16)))               ; min(BM, 127): the SYNC phase
@@ -81,12 +81,15 @@ byte:   sync 5                      ; start a tick grid; 5 cycles of CS / MOSI s
 go:     jmp  (PRE0 + CPHA * (LB - PRE0))
 PRE0:   out  d0                     ; CPHA=0 only: bit 7 on MOSI before the first edge
 LA:     @in  i0, side=t             ; CPHA=0: sample + leading edge.  CPHA=1: sample + trailing edge
-        br   bd, done               ; 8 bits in
+        br   bd, (done + CPHA * (done1 - done))   ; 8 bits in
 LB:     @out d0, side=t             ; CPHA=0: next bit + trailing edge.  CPHA=1: bit + leading edge
         jmp  LA
-done:   @tgl ((1 - CPHA) << 4)      ; CPHA=0: the last trailing edge. CPHA=1: SCK is idle already, one tick of hold
+done:   @tgl 16                     ; CPHA=0 only: the last trailing edge
         br   !tag, (more + SLOW * (smore - more))
-        @setp d1=1                  ; last byte of the frame: CS_n high one tick after the last edge
+        jmp  last
+done1:  br   !tag, (more + SLOW * (smore - more))   ; CPHA=1 only: SCK is idle already after the 8th sample edge, no tick
+        @tgl 0                      ; last byte of the frame: one tick of hold before CS_n rises
+last:   @setp d1=1                  ; CS_n high one tick after the last edge (two ticks with CPHA=1)
         push tag
         dly  8                      ; CS_n high time
         jmp  idle

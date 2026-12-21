@@ -188,7 +188,7 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | UART TX | `uart_tx.asm` | 1 | 18 | `test_uart.py` | 9600 baud to 15 Mbaud |
 | UART RX (with optional TRACK) | `uart_rx.asm` | 1 | 20 | `test_uart.py` | 9600 baud to 6 Mbaud (7.5 with TRACK); ±2 % clock error at 115200 to 3M |
 | UART RX with auto-baud | `uart_autobaud.asm` | 1 | 48 | `test_uart.py` | measures the rate from a leading 0x55 |
-| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 40 | `test_spi.py` | 458 Hz to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
+| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 42 | `test_spi.py` | 458 Hz to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
 | SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz tested; 6 MHz fails (asserted by `test_target_6mhz_fails`); needs CS_n 10 cycles before the first sample. Controller lane to target lane: 2.5 MHz tested, 5 MHz fails (asserted by `test_lane_to_lane_5mhz_fails`; the two lanes' delays add) |
 | QSPI flash read (0x6B) | `qspi_read.asm` | 1 | 50 | `test_spi.py` | up to 15 MHz SCK |
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
