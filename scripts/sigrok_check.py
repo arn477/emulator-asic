@@ -374,6 +374,9 @@ def scenarios(tmp):
     for n in ("i2c_ctrl_100k", "i2c_ctrl_400k", "i2c_ctrl_1M", "i2c_target_100k", "i2c_target_400k"):
         s[n] = check_i2c
     s["usb_enumeration"] = check_usb
+    # four protocols on four lanes at once, one capture, four decoders (UART, SPI, I2C, CAN)
+    s["concurrent_nominal"] = lambda v, e: (check_uart(v, e["uart"], "txd") + check_spi(v, e["spi"], 0)
+                                            + check_i2c(v, e["i2c"]) + check_can(v, e["can"]))
     s["can_rx"] = check_can
     s["can_tx"] = check_can
     s["onewire"] = check_onewire

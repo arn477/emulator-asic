@@ -8,6 +8,11 @@ Pin names: "ui0".."ui7", "uo0".."uo7", "uio0".."uio7".
 Pin ownership: one background task (`_bg`) is the only writer of `ui_in` and `uio_in`. SPI, `drive()` and
 external models only change state in the Chip object and kick the task. The level of a uio pin as seen by
 the chip (and by `pin()`) is resolved from `uio_out`/`uio_oe`, the model drivers and the pull.
+
+The host port is one SPI bus, so tasks that serve different lanes at the same time (test_concurrent.py) share it
+transaction by transaction: `_xfer` holds a lock for the whole CS_n frame, and the sequences that need more than one
+transaction to be atomic (RUN read-modify-write, memory port address + data) hold their own lock. Single-task tests
+never wait on a lock, so they behave exactly as before. `host_stats()` reports how busy the port was.
 """
 
 import os
@@ -15,7 +20,8 @@ import sys
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, Edge, Event, First
+from cocotb.simtime import get_sim_time
+from cocotb.triggers import ClockCycles, Edge, Event, First, Lock
 from cocotb.types import LogicArray
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,6 +133,12 @@ class Chip:
         self._insel = [0] * 8  # shadow of INSEL registers (reset value 0)
         self._levels = {}
         self._vcd = None  # VcdRecorder or None (opt-in, see vcd_start)
+        self._bus_lock = Lock()  # one CS_n frame on the host SPI port at a time
+        self._run_lock = Lock()  # RUN read-modify-write
+        self._mem_lock = Lock()  # memory port: MEMLANE, address and data registers are shared by all lanes
+        self._host_cycles = 0  # clock cycles the host port was busy (CS_n low until the idle gap has passed)
+        self._host_xfers = 0
+        self._host_bytes = 0
 
     # ------------------------------------------------------------------ pins
 
@@ -283,7 +295,12 @@ class Chip:
 
     async def _xfer(self, tx):
         """One CS_n-framed transaction, SPI mode 0, MSB first. Returns one MISO byte (or None) per tx byte."""
+        async with self._bus_lock:
+            return await self._xfer_locked(tx)
+
+    async def _xfer_locked(self, tx):
         half = max(self.spi_div // 2, 4)
+        t0 = get_sim_time("ps")
         self._spi_set(csn=0, sck=0, mosi=0)
         await self.cycles(half)
         rx = []
@@ -305,7 +322,15 @@ class Chip:
         await self.cycles(half)
         self._spi_set(csn=1, mosi=0)
         await self.cycles(self.cs_gap)
+        self._host_cycles += round((get_sim_time("ps") - t0) / CLK_PS)
+        self._host_xfers += 1
+        self._host_bytes += len(tx)
         return rx
+
+    def host_stats(self):
+        """Host SPI port use so far: {"xfers", "bytes" (every byte clocked, headers and dummies included), "cycles"
+        (clock cycles the port was busy, the idle gap after CS_n included)}."""
+        return {"xfers": self._host_xfers, "bytes": self._host_bytes, "cycles": self._host_cycles}
 
     async def write(self, addr, *data):
         data = [int(b) & 0xFF for b in data]
@@ -334,9 +359,10 @@ class Chip:
         raise AssertionError(f"lanes {list(lanes)} did not become idle (STATE=0x{st:02X})")
 
     async def _set_run(self, lanes, on):
-        cur = await self.read1(R_RUN)
-        m = sum(1 << l for l in lanes)
-        await self.write(R_RUN, (cur | m) if on else (cur & ~m))
+        async with self._run_lock:
+            cur = await self.read1(R_RUN)
+            m = sum(1 << l for l in lanes)
+            await self.write(R_RUN, (cur | m) if on else (cur & ~m))
 
     async def run(self, *lanes):
         await self._set_run(lanes, True)
@@ -356,12 +382,13 @@ class Chip:
         """Stops the lane and writes its memory (low byte, then high byte of each word)."""
         await self.stop(lane)
         await self._wait_idle([lane])
-        await self._mem_setup(lane, base)
         data = []
         for w in words:
             data += [w & 0xFF, (w >> 8) & 0xFF]
-        for i in range(0, len(data), 64):  # keep transactions short
-            await self.write(R_MEMDATA, *data[i:i + 64])
+        async with self._mem_lock:
+            await self._mem_setup(lane, base)
+            for i in range(0, len(data), 64):  # keep transactions short
+                await self.write(R_MEMDATA, *data[i:i + 64])
         if reset:
             await self.reset_lanes(lane)
 
@@ -369,13 +396,14 @@ class Chip:
         """Reads n words of a lane's memory (stops the lane first)."""
         await self.stop(lane)
         await self._wait_idle([lane])
-        await self._mem_setup(lane, base)
         out = []
         left = 2 * n
-        while left:
-            k = min(left, 64)
-            out += await self.read(R_MEMDATA, k)
-            left -= k
+        async with self._mem_lock:
+            await self._mem_setup(lane, base)
+            while left:
+                k = min(left, 64)
+                out += await self.read(R_MEMDATA, k)
+                left -= k
         return [out[i] | out[i + 1] << 8 for i in range(0, len(out), 2)]
 
     async def load_asm(self, lane, path, reset=False, **defines):
@@ -464,33 +492,33 @@ class Chip:
             else:
                 await self.write(r_data(lane), *chunk)
 
-    async def recv(self, lane, n, timeout_us=1000):
+    async def recv(self, lane, n, timeout_us=1000, poll=20):
+        """Pops n bytes from the lane's RX FIFO. `poll` is the idle time in cycles between two LEVEL reads; tasks that
+        share the host port with other lanes use a long one so that polling does not take the whole port."""
         out = []
-        deadline = timeout_us * CLK_PER_US
-        waited = 0
+        deadline = get_sim_time("ps") + timeout_us * 1_000_000
         while len(out) < n:
             k = min(await self.rx_level(lane), n - len(out))
             if k:
                 out += await self.read(r_data(lane), k)
                 continue
-            assert waited < deadline, f"recv timeout on lane {lane}: got {len(out)} of {n} bytes"
-            await self.cycles(20)
-            waited += 20 + 250
+            assert get_sim_time("ps") < deadline, f"recv timeout on lane {lane}: got {len(out)} of {n} bytes"
+            await self.cycles(poll)
         return out
 
-    async def recv_tagged(self, lane, n, timeout_us=1000):
+    async def recv_tagged(self, lane, n, timeout_us=1000, poll=20):
         out = []
-        deadline = timeout_us * CLK_PER_US
-        waited = 0
+        deadline = get_sim_time("ps") + timeout_us * 1_000_000
         while len(out) < n:
-            if await self.rx_level(lane):
-                tag = (await self.read1(r_datat(lane))) & 1
-                byte = await self.read1(r_data(lane))
-                out.append((tag, byte))
+            k = min(await self.rx_level(lane), n - len(out))
+            if k:
+                for _ in range(k):  # the level was read once: k entries are there
+                    tag = (await self.read1(r_datat(lane))) & 1
+                    byte = await self.read1(r_data(lane))
+                    out.append((tag, byte))
                 continue
-            assert waited < deadline, f"recv_tagged timeout on lane {lane}: got {len(out)} of {n}"
-            await self.cycles(20)
-            waited += 20 + 250
+            assert get_sim_time("ps") < deadline, f"recv_tagged timeout on lane {lane}: got {len(out)} of {n}"
+            await self.cycles(poll)
         return out
 
     async def check_no_late(self):

@@ -598,6 +598,23 @@ class TimingSoundness(unittest.TestCase):
             if f.endswith("can.asm"):    # RX / TX buffers start at 0x1E0: code must not reach them
                 self.assertLessEqual(len(p.words), 0x1E0)
 
+    def test_spi_ctrl_assembles_strict_over_its_whole_rate_range(self):
+        """spi_ctrl.asm: the byte-boundary delay is two DLYs up to 510 cycles and a loop above (both strict clean, no .bound),
+        and a rate below CLK / 131072 (PER does not fit the 16-bit PERIOD register) stops the assembler on the named constant."""
+        f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "fw", "spi_ctrl.asm")
+        with open(f, encoding="utf-8") as fh:
+            src = fh.read()
+        for hz in (458, 500, 5000, 20000, 33333, 46000, 46600, 46650, 46700, 46760, 46800, 46900, 47000, 100000, 1000000, 7500000):
+            for mode in range(4):
+                p = assemble(src, defines={"SCK_HZ": hz, "MODE": mode}, filename=f)
+                self.assertEqual(p.timing_diagnostics(), [], f"{hz} Hz mode {mode}")
+        for hz in (457, 100):
+            with self.assertRaises(AsmError) as cm:
+                assemble(src, defines={"SCK_HZ": hz}, filename=f)
+            self.assertIn("division by zero", str(cm.exception))
+            line = int(str(cm.exception).split(":")[1])
+            self.assertIn("SCK_HZ_BELOW_MINIMUM", src.splitlines()[line - 1])
+
 
 if __name__ == "__main__":
     unittest.main()

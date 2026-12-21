@@ -4,10 +4,18 @@ import random
 import cocotb
 from cocotb.triggers import Timer
 
-from harness import Chip, CLK_PER_US
+from harness import Chip, CLK_PER_US, CLK_PS
 from models.can import CanNode, build_frame_bits, wire_bits
 
 TX, RX = "uio0", "uio1"
+
+
+def edge_limit_ns(baud, ppm):
+    """Limit on how far the chip's edges may be from the model's bit grid (anchored on the SOF edge and re-anchored on
+    every later falling edge): one clock cycle of jitter (the tick grid is the clock, edges move by whole cycles), plus the
+    drift of the model's grid against the chip's bit time between two falling edges: with a clock error of `ppm` the
+    two differ by ppm * (the longest recessive run the frame has, 11 bit times with the ACK delimiter and EOF)."""
+    return CLK_PS / 1000.0 + abs(ppm) * 1e-6 * 11 * 1e9 / baud
 
 
 async def setup(dut, baud=500000, ppm=0, ack=True):
@@ -15,19 +23,17 @@ async def setup(dut, baud=500000, ppm=0, ack=True):
     await c.start()
     await c.route_out(TX, 0, "d0")
     await c.route_in(0, i0=RX)
-    # With a +-0.5 % clock error the model's own grid drifts against the chip's edges between two dominant edges
-    # (up to 10 bits apart = 5 %) plus the 1-cycle SOF granularity (1.7 % at 1 Mbit); limit widened to 7 % (ppm != 0 only).
-    node = CanNode(c, TX, RX, baud * (1 + ppm * 1e-6), ack=ack, tol_pct=3.0 if ppm == 0 else 7.0)
+    node = CanNode(c, TX, RX, baud * (1 + ppm * 1e-6), ack=ack, tol_ns=edge_limit_ns(baud, ppm))
     await c.load_asm(0, "can.asm", reset=True, BAUD=baud)
     await c.run(0)
     await c.cycles(60_000_000 // baud * 14)  # bus hunt: 11 bits + margin
     return c, node
 
 
-async def record(c, timeout_us=3000):
+async def record(c, timeout_us=3000, lane=0, poll=20):
     out = []
     while True:
-        (t, b), = await c.recv_tagged(0, 1, timeout_us)
+        (t, b), = await c.recv_tagged(lane, 1, timeout_us, poll)
         out.append(b)
         if t:
             return out
@@ -113,12 +119,20 @@ async def tx_frames(dut, baud, ppm, n, seed):
         assert (f.id, f.ext, f.rtr, f.dlc, f.data) == (cid, False, rtr, dlc, data), f"frame {i}: {f}"
         assert f.acked
         assert await record(c) == [0x10]
+    dut._log.info("tx %d frames at %d baud ppm %d: max edge error %.1f ns (limit %.1f ns)"
+                  % (n, baud, ppm, node.max_edge_err_ns, node.tol_ns))
     await c.check_no_late()
 
 
 @cocotb.test()
 async def test_tx_500k(dut):
     await tx_frames(dut, 500000, 0, 8, 4)
+
+
+@cocotb.test()
+async def test_tx_1m(dut):
+    """1 Mbit/s with no clock error: every edge within one clock cycle of the SOF-anchored bit grid."""
+    await tx_frames(dut, 1000000, 0, 8, 7)
 
 
 @cocotb.test()
@@ -140,8 +154,8 @@ async def back_to_back(dut, baud, ppm=0, ndata=6, gap_bits=(-0.1, 0.55), gap_us=
       starts its SOF one bit time after its `sync 1/1` in idle.  The prefetch pops at most 4 data bytes per tick window, so
       with 5 or 6 data bytes two pops run after the last tick (about 33 cycles = 0.55 bit at 1 Mbit/s, partly absorbed by
       the fixed delay, which is tuned for 0 pops).  Measured: up to 4 data bytes 0.04 bit at 1M, 0.23 at 500k (the SOF lands on
-      the tick grid, up to 0.25 bit); 5-6 data bytes 0.50 at 1M and 500k, 0.12 at 125k.  Envelope [-0.1, 0.55]: the measured
-      maximum 0.50 plus 0.05 for the tick-grid quantisation; the 4-byte envelope [-0.1, 0.3] is 0.25 grid + 0.05;
+      the tick grid, up to 0.25 bit); 5-6 data bytes 0.54 at 1M, 0.52 at 500k, 0.13 at 125k.  Envelope [-0.1, 0.55]: the measured
+      maximum 0.54 (the figure of 0.50 that stood here was stale); the 4-byte envelope [-0.1, 0.3] is 0.25 grid + 0.05;
     - gap_us (7 or 8 data bytes): bytes 7 and 8 reach the FIFO only after the header was popped, so the SOF waits for the host
       port to push them.  Measured 6.6 us at 1M, 4.8 us at 500k (host port latency, not firmware); envelope 4..10 us;
     - neither (push2 given): the host timing is the test's, only LATE and the data are checked.

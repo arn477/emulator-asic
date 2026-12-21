@@ -188,7 +188,7 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | UART TX | `uart_tx.asm` | 1 | 18 | `test_uart.py` | 9600 baud to 15 Mbaud |
 | UART RX (with optional TRACK) | `uart_rx.asm` | 1 | 20 | `test_uart.py` | 9600 baud to 6 Mbaud (7.5 with TRACK); ±2 % clock error at 115200 to 3M |
 | UART RX with auto-baud | `uart_autobaud.asm` | 1 | 48 | `test_uart.py` | measures the rate from a leading 0x55 |
-| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 27 | `test_spi.py` | up to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
+| SPI controller, modes 0-3 | `spi_ctrl.asm` | 1 | 42 | `test_spi.py` | 458 Hz to 7.5 MHz SCK in all modes; CS_n falls `CS_SETUP` (default 12) cycles before the first byte |
 | SPI target | `spi_target.asm` | 1 | 31 | `test_spi.py` | SCK up to 5 MHz tested; 6 MHz fails (asserted by `test_target_6mhz_fails`); needs CS_n 10 cycles before the first sample. Controller lane to target lane: 2.5 MHz tested, 5 MHz fails (asserted by `test_lane_to_lane_5mhz_fails`; the two lanes' delays add) |
 | QSPI flash read (0x6B) | `qspi_read.asm` | 1 | 50 | `test_spi.py` | up to 15 MHz SCK |
 | I2C controller | `i2c_ctrl.asm` | 1 | 104 | `test_i2c.py` | 100 kHz, 400 kHz, fast-mode plus (about 900 kHz) |
@@ -204,8 +204,8 @@ with default defines (a lane has 512; `py -m metronome.asm fw/<file>.asm` prints
 | DMX512-A controller | `dmx512.asm` | 1 | 38 | `test_dmx512.py` | 250 kbaud, break 100 us, MAB 16 us, packets of any length up to 513 bytes (the 513-byte packet is exercised only in the sigrok scenario; the cocotb tests use up to 101), padded to the 1204 us minimum; [walkthrough](docs/NEW_PROTOCOL.md) |
 | CAN 2.0A node | `can.asm` | 1 | 480 | `test_can.py`, `sw/tests/test_can_fetch.py` (prefetch byte-spacing sweeps on the golden model) | 125 kbit/s to 1 Mbit/s (header); does not reject the reserved IDs 0x7F0-0x7FF (sends and accepts them; hosts must not use them) |
 
-All 101 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests and
-91 protocol tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
+All 114 tests pass on the RTL (CI job `verify`, matrix entry `protocols`; locally `py test/run.py`): 10 host port tests,
+94 single-protocol tests and 10 concurrency tests. The unit run (`cd sw && python3 -m unittest discover -s tests`) has 187 tests, among them the timing checker's soundness tests (random programs and deterministic wait.t shapes) and the CAN prefetch sweeps. All 23 firmware files assemble with no timing error and no
 warning under `--strict`, including `can.asm`, whose `@` instructions are now anchored (`wait.t` plus `br !z`) and whose prefetch
 loop is bounded (`.bound`). The next-frame prefetch is split into a header part and data parts, each inside one tick interval of the
 intermission and no pop inside a tick window waits for the host, so every `@` has non-negative slack at all supported rates. The cost: with 5 or 6 data bytes the next SOF can start up to 0.5 bit after the 3-bit intermission, and with 7 or 8 bytes it waits for the host to push them (the TX FIFO holds 8 entries); CAN only fixes a minimum intermission.
@@ -217,7 +217,25 @@ Two demos use lanes together (`test_bridge.py`):
 | UART to SPI bridge | `bridge_uart_rx.asm` + `bridge_spi_tx.asm` | Lane 0 receives UART bytes and hands each one to lane 1, which sends it over SPI. The host does nothing per byte. At 921600 baud the SPI transfer was observed to start about 7 clock cycles after the last data bit (the test asserts only that it is under 12). |
 | Trigger | `trigger_match.asm` + `trigger_pulse.asm` | Lane 0 watches a UART line for one byte value and signals lane 3, which drives a pulse an exact number of cycles later. |
 
-Four unrelated protocols running at the same time on four lanes have not been tested together.
+Protocols running at the same time on the four lanes are tested in `test_concurrent.py`: each lane has different firmware, its own
+pins and its own independent device model, the host serves all four FIFO pairs through the one SPI port, and the test ends with `FAULT == 0`
+and empty FIFOs. The combinations, rates and the host bandwidth arithmetic are in [docs/VERIFICATION.md](docs/VERIFICATION.md#9-concurrent-protocols):
+
+| Test | Lanes (rates) |
+|---|---|
+| nominal controllers | UART TX 115200, SPI controller 1 MHz, I2C controller 400 kHz, CAN 500 kbit/s |
+| nominal targets | UART RX 115200, SPI target 2 MHz, I2C target 400 kHz, CAN 500 kbit/s |
+| UART duplex | UART TX and RX 115200, SPI controller mode 3 at 2 MHz, I2C controller 100 kHz |
+| four UARTs | TX 115200, TX 921600, RX 230400, RX 3 Mbaud on four different pins |
+| stress controllers | UART RX 3 Mbaud, SPI controller 7.5 MHz, I2C controller 1 MHz, CAN 1 Mbit/s, host port 94 % busy |
+| stress targets | UART TX 3 Mbaud, SPI target 5 MHz, I2C target 1 MHz, CAN 1 Mbit/s |
+| link and external protocols | UART to SPI bridge over a lane link (921600 baud to 4 MHz, no host traffic per byte), I2C controller 400 kHz, CAN 500 kbit/s |
+| two links | the UART to SPI bridge and the byte-match trigger (two more lanes) at the same time |
+| reprogramming while running | one lane rewritten three times through the host memory port while UART RX, an SPI controller and CAN run |
+| negative control | a lane the host does not drain loses data (and is caught); the other lanes are unaffected |
+
+What this does not show: the four lanes never ran protocols that need more than the host port can deliver at their full wire rate for
+longer than a few frames (the arithmetic is in the verification document), and every device is a model, as everywhere else.
 
 ## Repository map
 
@@ -285,7 +303,7 @@ Folders are grouped by who they are for. `src/` and `test/` have the layout the 
   tool, and the closure relies on tightened resizer settings. Magic DRC is off (measured locally: 260553 errors, every one inside an SRAM
   macro footprint; per-rule summary in `docs/magic_drc_summary.txt`); the precheck's KLayout DRC covers the whole chip. The CI job `pd_gate` fails on any slew, cap or fanout violation,
   setup or hold below a floor, or LVS, power-grid or IR-drop (VPWR or VGND) failure, so tool drift cannot erase this unnoticed.
-  The `gl_test` runs the 32 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
+  The `gl_test` runs the 33 tests of `test/gl_tests.txt` (all `test_host` tests and at least one test from every protocol family, chosen for runtime) on the post-layout netlist, not the whole protocol suite.
 - **Area.** The die is 1.225 mm2 (8x4 tiles), utilisation 56.3 %, 2383 flip-flops. The 8 SRAM macros take 225017 um2
   (`docs/FLOORPLAN.md`). Pre-layout synthesis (`scripts/synth.sh`, `scripts/synth_baseline.json`) gave 287920 um2 of standard
   cells without macros; the placed design is larger because of clock tree, timing repair and antenna cells.

@@ -35,6 +35,10 @@
 .equ D1 ((S-2)/2)
 .equ D2 ((S-2)-D1)
 .equ HALFP (P/2)
+; SOF: `out d0, run` issues two cycles after the tick that ends the idle wait (WAIT.T consumes the tick, then BR, then OUT), so
+; the SOF edge itself is 2 cycles after the grid. The grid is re-anchored on the SOF edge: DLY, then SYNC 3/4 (a phase of
+; P*3/4), so that the first bit is exactly P cycles long: 1 + SOFD + (P*3 >> 2) = P.
+.equ SOFD (P-1-((P*3)>>2))
 .equ MODE_TX 0xB1           ; MSB | SAME | RUNN=5
 .equ MODE_RX 0xB9           ; + TRACK
 .equ V_TXP 1
@@ -54,7 +58,7 @@
 .equ RXB 0x1E0
 .equ RXD (RXB+7)
         jmp start
-.org 16
+.org 14                   ; (variables V_* at 1..13)
 start:
         li r0, P
         mts period, r0
@@ -101,7 +105,9 @@ i_tx2:
         sync 1/1
         wait.t !p0
         br !z, join
-        out d0, run              ; SOF right after the tick (bit time P-1: the grid is re-based on the tick)
+        out d0, run              ; SOF two cycles after the tick: re-anchor the grid on this edge, the first bit is P cycles
+        dly SOFD
+        sync 3/4
         jmp frame
 join:
         sync 1/1                 ; (the TX state set up above is still in place)
@@ -385,9 +391,11 @@ t_h1:   dly.t 1
         call txdat
 t_nf:   dly.t 1
         call txdat               ; bytes 7 and 8 of a long frame (they were not in the FIFO yet): may wait for the host
-        dly (HALFP-12)           ; (a stall for the host in the pops above after the last tick wait cannot set LATE: LATE is set only
+        dly (HALFP-14)           ; (a stall for the host in the pops above after the last tick wait cannot set LATE: LATE is set only
                                  ; when an `@` instruction consumes a pending tick, and the next one is behind idle's `sync 1/1`, which
                                  ; is not an `@` instruction: it just restarts the tick grid.  The stall only delays the SOF.)
+                                 ; (-14, not -12: the SOF of a frame sits on the bit grid now, so the frame ends 2 cycles later
+                                 ; than it used to and the next SOF stays where it was: test_can.py back-to-back gaps.)
         call report
         jmp idle
 j2_form: jmp err_form

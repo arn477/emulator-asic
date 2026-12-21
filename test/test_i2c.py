@@ -73,8 +73,8 @@ async def check_windows(c, lane, ref):
 class Ctrl:
     """Host side of fw/i2c_ctrl.asm: commands over the TX FIFO (tag 1), results over the RX FIFO."""
 
-    def __init__(self, chip, lane=0):
-        self.c, self.lane = chip, lane
+    def __init__(self, chip, lane=0, poll=300):
+        self.c, self.lane, self.poll = chip, lane, poll  # poll: idle cycles between two checks of the FIFOs
 
     async def run(self, ops, limit_us=20000):
         """ops: ('S',) start, ('P',) stop, ('W', bytes) write, ('R', n) read.
@@ -120,8 +120,8 @@ class Ctrl:
                 lvl -= 1
                 busy = True
             if not busy:
-                await c.cycles(300)
-                spent += 300 + 400
+                await c.cycles(self.poll)
+                spent += self.poll + 400
                 assert spent < limit_us * 60, "controller firmware did not finish (got %d of %d result bytes)" % (len(got), need)
         out, p = [], 0
         for kind, n in expect:
@@ -157,13 +157,13 @@ def m_bits(handle):
     return _bits(handle)
 
 
-async def setup_ctrl(c, sp, lane=0, sda="uio0", scl="uio1"):
+async def setup_ctrl(c, sp, lane=0, sda="uio0", scl="uio1", poll=300):
     await c.route_out(sda, lane, "d0", od=True)
     await c.route_out(scl, lane, "ck", od=True)
     await c.route_in(lane, i0=sda, i1=scl)
     await c.load_asm(lane, "i2c_ctrl.asm", reset=True, TICK=sp["tick"], FRAC=sp["frac"])
     await c.run(lane)
-    return Ctrl(c, lane)
+    return Ctrl(c, lane, poll)
 
 
 async def scenario(ctrl, ref, rng, between=None):
